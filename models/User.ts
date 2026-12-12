@@ -1,10 +1,12 @@
-import mongoose, { Schema, model, models, Document } from 'mongoose';
+import { Schema, model, models, Document, type Model } from 'mongoose';
+import { hashPassword } from '@/lib/password';
 
 export interface IUser extends Document {
-  _id: string;
   name: string;
   email: string;
-  password: string;
+  password?: string;
+  passwordHash?: string;
+  isAdmin: boolean;
   avatar?: string;
   totalEcoCoins: number;
   devicesOwned: number;
@@ -30,8 +32,16 @@ const UserSchema = new Schema<IUser>(
     },
     password: {
       type: String,
-      required: [true, 'Password is required'],
+      select: false,
       minlength: [6, 'Password must be at least 6 characters'],
+    },
+    passwordHash: {
+      type: String,
+      select: false,
+    },
+    isAdmin: {
+      type: Boolean,
+      default: false,
     },
     avatar: {
       type: String,
@@ -63,6 +73,18 @@ const UserSchema = new Schema<IUser>(
   }
 );
 
-const User = models.User || model<IUser>('User', UserSchema);
+UserSchema.pre('validate', async function () {
+  if (this.isModified('password') && this.password !== undefined) {
+    if (this.password.length < 6 || this.password.length > 1024) {
+      this.invalidate('password', 'Password must be 6 to 1024 characters');
+      return;
+    }
+    this.passwordHash = await hashPassword(this.password);
+    this.password = undefined;
+  }
+  if (this.isNew && !this.passwordHash) this.invalidate('passwordHash', 'Password is required');
+});
+
+const User = (models.User as Model<IUser> | undefined) || model<IUser>('User', UserSchema);
 
 export default User;

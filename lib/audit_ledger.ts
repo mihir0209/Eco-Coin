@@ -1,327 +1,144 @@
 import crypto from 'crypto';
+import mongoose, { ClientSession } from 'mongoose';
 import connectDB from '@/lib/mongodb';
+import { ApiError } from '@/lib/http';
 import AuditLedger, { IAuditLedger } from '@/models/AuditLedger';
+import AuditHead from '@/models/AuditHead';
 import { canonicalizePayload } from './device_auth';
 
 export const GENESIS_HASH = '0'.repeat(64);
-export const DEFAULT_WINDOW_SECONDS = 300; // ±300s anti-replay window
+export const DEFAULT_WINDOW_SECONDS = 300;
 
-/**
- * Validates whether a given timestamp is within the acceptable ±300s window.
- */
-export function verifyTimestamp(
-  timestamp: string | number | Date,
-  windowSeconds = DEFAULT_WINDOW_SECONDS
-): {
-  valid: boolean;
-  driftSeconds: number;
-  error?: string;
+export function verifyTimestamp(timestamp: unknown, windowSeconds = DEFAULT_WINDOW_SECONDS): {
+  valid: boolean; driftSeconds: number; error?: string;
 } {
-  let tsMs: number;
-
-  if (timestamp instanceof Date) {
-    tsMs = timestamp.getTime();
-  } else if (typeof timestamp === 'number') {
-    // If Unix timestamp in seconds (< 1e11), convert to milliseconds
-    tsMs = timestamp < 1e11 ? timestamp * 1000 : timestamp;
-  } else if (typeof timestamp === 'string') {
-    const num = Number(timestamp);
-    if (!isNaN(num)) {
-      tsMs = num < 1e11 ? num * 1000 : num;
-    } else {
-      tsMs = new Date(timestamp).getTime();
-    }
-  } else {
-    return {
-      valid: false,
-      driftSeconds: Infinity,
-      error: 'Invalid timestamp format',
-    };
+  if (typeof timestamp !== 'number' || !Number.isSafeInteger(timestamp) || timestamp <= 0 || timestamp > 8640000000000000) {
+    return { valid: false, driftSeconds: Infinity, error: 'Timestamp must be integer milliseconds' };
   }
-
-  if (isNaN(tsMs)) {
-    return {
-      valid: false,
-      driftSeconds: Infinity,
-      error: 'Invalid timestamp value',
-    };
-  }
-
-  const nowMs = Date.now();
-  const driftSeconds = Math.abs(nowMs - tsMs) / 1000;
-
-  if (driftSeconds > windowSeconds) {
-    return {
-      valid: false,
-      driftSeconds,
-      error: `Timestamp drift (${Math.round(driftSeconds)}s) exceeds acceptable window of ±${windowSeconds}s`,
-    };
-  }
-
-  return {
-    valid: true,
-    driftSeconds,
+  const driftSeconds = Math.abs(Date.now() - timestamp) / 1000;
+  return driftSeconds <= windowSeconds ? { valid: true, driftSeconds } : {
+    valid: false, driftSeconds, error: `Timestamp exceeds acceptable window of ±${windowSeconds}s`,
   };
 }
 
-/**
- * Computes the cryptographic block hash in the audit chain.
- * Formula: SHA256(sequence|previousHash|deviceId|nonce|timestamp|eventType|canonicalPayload|signature)
- */
-export function computeBlockHash({
-  sequence,
-  previousHash,
-  deviceId,
-  nonce,
-  timestamp,
-  eventType,
-  payload,
-  signature,
-}: {
-  sequence: number;
-  previousHash: string;
-  deviceId: string;
-  nonce: string;
-  timestamp: string | number | Date;
-  eventType: string;
-  payload: any;
-  signature: string;
+// Preserve this legacy hash formula, including its historical numeric timestamp conversion.
+export function computeBlockHash({ sequence, previousHash, deviceId, nonce, timestamp, eventType, payload, signature }: {
+  sequence: number; previousHash: string; deviceId: string; nonce: string;
+  timestamp: string | number | Date; eventType: string; payload: unknown; signature: string;
 }): string {
-  const tsStr =
-    timestamp instanceof Date
-      ? timestamp.toISOString()
-      : typeof timestamp === 'number'
-      ? new Date(timestamp < 1e11 ? timestamp * 1000 : timestamp).toISOString()
-      : String(timestamp);
-
-  const payloadStr = canonicalizePayload(payload);
-  const data = [
-    sequence,
-    previousHash,
-    deviceId,
-    nonce,
-    tsStr,
-    eventType,
-    payloadStr,
-    signature,
-  ].join('|');
-
-  return crypto.createHash('sha256').update(data).digest('hex');
+  const tsStr = timestamp instanceof Date ? timestamp.toISOString()
+    : typeof timestamp === 'number' ? new Date(timestamp < 1e11 ? timestamp * 1000 : timestamp).toISOString()
+    : String(timestamp);
+  return crypto.createHash('sha256').update([
+    sequence, previousHash, deviceId, nonce, tsStr, eventType, canonicalizePayload(payload), signature,
+  ].join('|')).digest('hex');
 }
 
-async function ensureAuditIndexes() {
+export async function prepareAuditLedger(): Promise<void> {
+  await connectDB();
+  // Index failures must prevent settlement, never silently disable uniqueness guarantees.
+  await Promise.all([AuditLedger.init(), AuditHead.init()]);
+  if (await AuditHead.exists({ _id: 'global' })) return;
   try {
-    await AuditLedger.init();
-  } catch {}
+    await mongoose.connection.transaction(async (session) => {
+      if (await AuditHead.exists({ _id: 'global' }).session(session)) return;
+      const tail = await AuditLedger.findOne().sort({ sequence: -1 }).session(session);
+      await AuditHead.create([{
+        _id: 'global', sequence: tail?.sequence ?? 0, hash: tail?.hash ?? GENESIS_HASH,
+      }], { session });
+    });
+  } catch (error) {
+    // A concurrent first writer may have initialized the same singleton. No other index error is recoverable.
+    if (!(error instanceof mongoose.mongo.MongoServerError) || error.code !== 11000 ||
+        error.keyValue?._id !== 'global' || !(await AuditHead.exists({ _id: 'global' }))) throw error;
+  }
 }
 
-/**
- * Checks if a nonce has already been registered in the audit ledger (Anti-Replay).
- */
 export async function isNonceReplayed(nonce: string): Promise<boolean> {
   if (!nonce) return true;
   await connectDB();
-  await ensureAuditIndexes();
-  const existing = await AuditLedger.findOne({ nonce });
-  return !!existing;
+  await AuditLedger.init();
+  return !!(await AuditLedger.exists({ nonce }));
 }
 
 export interface RecordEntryParams {
-  deviceId: string;
-  nonce: string;
-  timestamp: string | number | Date;
-  eventType: string;
-  payload: any;
-  signature: string;
-  enforceWindow?: boolean;
-  windowSeconds?: number;
+  deviceId: string; nonce: string; timestamp: number; eventType: string;
+  payload: unknown; signature: string; enforceWindow?: boolean; windowSeconds?: number;
 }
 
-/**
- * Persists a validated transaction entry into MongoDB with an immutable cryptographic hash chain.
- * Rejects replayed nonces or requests outside the timestamp window.
- */
-export async function recordAuditEntry(
-  params: RecordEntryParams
-): Promise<{
-  success: boolean;
-  entry?: IAuditLedger;
-  error?: string;
-  status: number;
-  replayed?: boolean;
+async function appendEntry(params: RecordEntryParams, session: ClientSession): Promise<IAuditLedger> {
+  if (!session.inTransaction()) throw new Error('Audit append requires an active MongoDB transaction');
+  const { deviceId, nonce, timestamp, eventType, payload, signature } = params;
+  if (!deviceId || !nonce || !eventType || !signature ||
+      !Number.isSafeInteger(timestamp) || timestamp <= 0 || timestamp > 8640000000000000) {
+    throw new ApiError(400, 'Invalid audit parameters; timestamp must be integer milliseconds');
+  }
+  if (params.enforceWindow !== false) {
+    const time = verifyTimestamp(timestamp, params.windowSeconds);
+    if (!time.valid) throw new ApiError(400, time.error ?? 'Invalid audit timestamp');
+  }
+  if (await AuditLedger.exists({ nonce }).session(session)) throw new ApiError(409, 'Replay detected: nonce already committed');
+  const head = await AuditHead.findById('global').session(session);
+  if (!head) throw new Error('Audit head has not been initialized');
+  const sequence = head.sequence + 1;
+  const date = new Date(timestamp);
+  const hash = computeBlockHash({ sequence, previousHash: head.hash, deviceId, nonce,
+    timestamp: date, eventType, payload, signature });
+  const updated = await AuditHead.updateOne(
+    { _id: 'global', sequence: head.sequence, hash: head.hash }, { $set: { sequence, hash } }, { session }
+  );
+  if (updated.modifiedCount !== 1) throw new Error('Audit head changed without transaction conflict');
+  const [entry] = await AuditLedger.create([{
+    sequence, previousHash: head.hash, deviceId, nonce, timestamp: date, eventType, payload, signature, hash,
+  }], { session });
+  return entry;
+}
+
+export async function recordAuditEntry(params: RecordEntryParams, session?: ClientSession): Promise<{
+  success: boolean; entry?: IAuditLedger; error?: string; status: number; replayed?: boolean;
 }> {
-  await connectDB();
-  await ensureAuditIndexes();
-
-  const {
-    deviceId,
-    nonce,
-    timestamp,
-    eventType,
-    payload,
-    signature,
-    enforceWindow = true,
-    windowSeconds = DEFAULT_WINDOW_SECONDS,
-  } = params;
-
-  if (!deviceId || !nonce || timestamp === undefined || !eventType || !signature) {
-    return {
-      success: false,
-      status: 400,
-      error: 'Missing required audit parameters (deviceId, nonce, timestamp, eventType, signature)',
-    };
-  }
-
-  // 1. Anti-Replay: Timestamp window check (±300s)
-  if (enforceWindow) {
-    const timeCheck = verifyTimestamp(timestamp, windowSeconds);
-    if (!timeCheck.valid) {
-      return {
-        success: false,
-        status: 400,
-        error: timeCheck.error,
-      };
-    }
-  }
-
-  // 2. Anti-Replay: Nonce check
-  const replayed = await isNonceReplayed(nonce);
-  if (replayed) {
-    return {
-      success: false,
-      status: 409,
-      replayed: true,
-      error: `Replay detected: Nonce '${nonce}' has already been processed in the audit ledger`,
-    };
-  }
-
-  // 3. Cryptographic Hash Chain: Retrieve previous block
-  const lastEntry = await AuditLedger.findOne().sort({ sequence: -1 });
-
-  const sequence = lastEntry ? lastEntry.sequence + 1 : 1;
-  const previousHash = lastEntry ? lastEntry.hash : GENESIS_HASH;
-
-  const dateObj =
-    timestamp instanceof Date
-      ? timestamp
-      : typeof timestamp === 'number'
-      ? new Date(timestamp < 1e11 ? timestamp * 1000 : timestamp)
-      : new Date(timestamp);
-
-  const hash = computeBlockHash({
-    sequence,
-    previousHash,
-    deviceId,
-    nonce,
-    timestamp: dateObj,
-    eventType,
-    payload,
-    signature,
-  });
-
+  if (session) return { success: true, status: 201, entry: await appendEntry(params, session) };
+  await prepareAuditLedger();
   try {
-    const newEntry = await AuditLedger.create({
-      sequence,
-      deviceId,
-      nonce,
-      timestamp: dateObj,
-      eventType,
-      payload,
-      signature,
-      previousHash,
-      hash,
-    });
-
-    return {
-      success: true,
-      status: 201,
-      entry: newEntry,
-    };
-  } catch (err: any) {
-    // If a duplicate key race condition occurred on nonce or sequence
-    if (err.code === 11000 || (err.message && err.message.includes('E11000'))) {
-      return {
-        success: false,
-        status: 409,
-        replayed: true,
-        error: `Replay detected or conflict on nonce/sequence: ${err.message}`,
-      };
+    const entry = await mongoose.connection.transaction((transaction) => appendEntry(params, transaction));
+    return { success: true, status: 201, entry };
+  } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, status: error.status, error: error.message, replayed: error.status === 409 };
     }
-    return {
-      success: false,
-      status: 500,
-      error: `Failed to record audit entry: ${err.message}`,
-    };
+    if (error instanceof mongoose.mongo.MongoServerError && error.code === 11000 && error.keyPattern?.nonce === 1) {
+      return { success: false, status: 409, replayed: true, error: 'Replay detected: nonce already committed' };
+    }
+    throw error;
   }
 }
 
-/**
- * Validates the cryptographic integrity of the entire audit chain in MongoDB.
- * Verifies every hash and previousHash pointer from genesis to the latest block.
- */
 export async function verifyLedgerIntegrity(): Promise<{
-  valid: boolean;
-  verifiedCount: number;
-  error?: string;
-  brokenSequence?: number;
+  valid: boolean; verifiedCount: number; error?: string; brokenSequence?: number;
 }> {
   await connectDB();
-
-  const entries: IAuditLedger[] = await AuditLedger.find().sort({ sequence: 1 });
-
-  if (entries.length === 0) {
-    return { valid: true, verifiedCount: 0 };
-  }
-
-  let expectedPreviousHash = GENESIS_HASH;
-
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
-    const expectedSequence = i + 1;
-
-    if (entry.sequence !== expectedSequence) {
-      return {
-        valid: false,
-        verifiedCount: i,
-        brokenSequence: entry.sequence,
-        error: `Sequence mismatch at index ${i}: expected ${expectedSequence}, found ${entry.sequence}`,
-      };
+  return mongoose.connection.transaction(async (session) => {
+    let previousHash = GENESIS_HASH;
+    let verifiedCount = 0;
+    const cursor = AuditLedger.find().sort({ sequence: 1 }).session(session).cursor();
+    try {
+      for await (const entry of cursor) {
+        const failure = entry.sequence !== verifiedCount + 1 ? 'Sequence mismatch'
+          : entry.previousHash !== previousHash ? 'Hash pointer broken'
+          : entry.hash !== computeBlockHash({ sequence: entry.sequence, previousHash: entry.previousHash,
+              deviceId: entry.deviceId, nonce: entry.nonce, timestamp: entry.timestamp,
+              eventType: entry.eventType, payload: entry.payload, signature: entry.signature }) ? 'Hash tampered' : undefined;
+        if (failure) return { valid: false, verifiedCount, brokenSequence: entry.sequence, error: failure };
+        previousHash = entry.hash;
+        verifiedCount++;
+      }
+    } finally {
+      await cursor.close();
     }
-
-    if (entry.previousHash !== expectedPreviousHash) {
-      return {
-        valid: false,
-        verifiedCount: i,
-        brokenSequence: entry.sequence,
-        error: `Hash pointer broken at block ${entry.sequence}: previousHash does not match prior block hash`,
-      };
+    const head = await AuditHead.findById('global').session(session);
+    if (head && (head.sequence !== verifiedCount || head.hash !== previousHash)) {
+      return { valid: false, verifiedCount, error: 'Audit head does not match preserved ledger tail' };
     }
-
-    const calculatedHash = computeBlockHash({
-      sequence: entry.sequence,
-      previousHash: entry.previousHash,
-      deviceId: entry.deviceId,
-      nonce: entry.nonce,
-      timestamp: entry.timestamp,
-      eventType: entry.eventType,
-      payload: entry.payload,
-      signature: entry.signature,
-    });
-
-    if (entry.hash !== calculatedHash) {
-      return {
-        valid: false,
-        verifiedCount: i,
-        brokenSequence: entry.sequence,
-        error: `Hash tampered at block ${entry.sequence}: stored hash ${entry.hash} != calculated ${calculatedHash}`,
-      };
-    }
-
-    expectedPreviousHash = entry.hash;
-  }
-
-  return {
-    valid: true,
-    verifiedCount: entries.length,
-  };
+    return { valid: true, verifiedCount };
+  });
 }

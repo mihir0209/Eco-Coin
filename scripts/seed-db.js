@@ -1,66 +1,30 @@
-// Script to seed the database with initial data
-// Run with: npm run seed
-
-const fs = require('fs');
-const path = require('path');
-const envPath = fs.existsSync(path.resolve('.env.local')) ? '.env.local' : '.env';
-require('dotenv').config({ path: envPath });
-
+const fs = require('node:fs');
+const path = require('node:path');
 const mongoose = require('mongoose');
 const seedData = require('./seed-db-fn');
 
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/ecocoin';
-
 async function seedDatabase() {
-  let tempServer = null;
+  require('dotenv').config({ path: fs.existsSync(path.resolve('.env.local')) ? '.env.local' : '.env' });
+  if (process.env.NODE_ENV === 'production' || process.env.ECOCOIN_DEMO_SEED !== '1') {
+    throw new Error('Demo seeding requires ECOCOIN_DEMO_SEED=1 in nonproduction');
+  }
+  const uri = process.env.MONGODB_URI?.trim();
+  if (!uri || uri === 'memory') throw new Error('Set MONGODB_URI to an explicit persistent development replica set');
   try {
-    console.log(`Connecting to MongoDB at: ${MONGODB_URI}...`);
-    try {
-      await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 2000 });
-      console.log('✅ Connected to MongoDB');
-    } catch (connErr) {
-      console.warn(`Could not connect to ${MONGODB_URI} (${connErr.message}). Starting temporary local MongoMemoryServer...`);
-      const { MongoMemoryServer } = require('mongodb-memory-server');
-      const dbPath = path.resolve('./data/db');
-      if (!fs.existsSync(dbPath)) {
-        fs.mkdirSync(dbPath, { recursive: true });
-      }
-      try {
-        tempServer = await MongoMemoryServer.create({
-          instance: {
-            port: 27017,
-            dbPath: dbPath,
-            storageEngine: 'wiredTiger',
-            dbName: 'ecocoin',
-          },
-        });
-      } catch (e) {
-        tempServer = await MongoMemoryServer.create({ instance: { dbName: 'ecocoin' } });
-      }
-      await mongoose.connect(tempServer.getUri() + 'ecocoin');
-      console.log('✅ Connected to temporary local Mongo server');
-    }
-
-    const { user, devices, notifications, rewards, transactions, deviceCodes } = await seedData(mongoose);
-
-    console.log('Cleared existing data');
-    console.log('Created user:', user.email);
-    console.log('Created', devices.length, 'devices');
-    console.log('Created', notifications.length, 'notifications');
-    console.log('Created', rewards.length, 'rewards');
-    console.log('Created', transactions.length, 'transactions');
-    console.log('Created', deviceCodes.length, 'manufacturer device codes');
-    console.log('🎉 Database seeded successfully!');
-
-    await mongoose.connection.close();
-    if (tempServer) await tempServer.stop();
-    process.exit(0);
-  } catch (error) {
-    console.error('Error seeding database:', error);
-    try { await mongoose.connection.close(); } catch (e) {}
-    if (tempServer) try { await tempServer.stop(); } catch (e) {}
-    process.exit(1);
+    await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
+    const hello = await mongoose.connection.db.admin().command({ hello: 1 });
+    if (!hello.setName && hello.msg !== 'isdbgrid') throw new Error('Replica set required');
+    await seedData(mongoose, { demo: true, email: process.env.DEMO_EMAIL, password: process.env.DEMO_PASSWORD });
+    console.log('Demo fixtures added where absent. Existing records and passwords were not changed.');
+  } finally {
+    await mongoose.disconnect();
   }
 }
 
-seedDatabase();
+if (require.main === module) {
+  seedDatabase().catch(() => {
+    console.error('Demo seed failed. Check explicit opt-in, demo credentials and replica-set connection configuration.');
+    process.exitCode = 1;
+  });
+}
+module.exports = seedDatabase;

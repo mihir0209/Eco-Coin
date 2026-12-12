@@ -36,15 +36,14 @@ export default function LoginPage() {
         throw new Error(data.error || "Login failed")
       }
 
-      // Store user data in localStorage
-      localStorage.setItem("ecocoin_user", JSON.stringify(data.data))
       
       toast.success("Login successful! Welcome back!")
       router.push("/")
       
-    } catch (error: any) {
-      setError(error.message)
-      toast.error(error.message)
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Login failed';
+      setError(message)
+      toast.error(message)
     } finally {
       setLoading(false)
     }
@@ -61,7 +60,7 @@ export default function LoginPage() {
             <h1 className="text-4xl font-bold font-serif text-primary">Eco-Coin</h1>
           </div>
           <p className="text-muted-foreground">
-            AI-Driven E-Waste Management System
+            Device Recycling Rewards
           </p>
         </div>
 
@@ -84,7 +83,7 @@ export default function LoginPage() {
                 <Input
                   id="email"
                   type="email"
-                  placeholder="mihir.patil22@pccoepune.org"
+                  placeholder="you@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
@@ -120,13 +119,10 @@ export default function LoginPage() {
           </CardContent>
           <CardFooter className="flex flex-col space-y-4">
             <div className="text-sm text-center text-muted-foreground">
-              Don't have an account?{" "}
+              Don&apos;t have an account?{" "}
               <Link href="/register" className="text-primary hover:underline font-medium">
                 Register here
               </Link>
-            </div>
-            <div className="text-xs text-center text-muted-foreground">
-              Demo Account: mihir.patil22@pccoepune.org / password123
             </div>
           </CardFooter>
         </Card>

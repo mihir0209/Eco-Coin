@@ -1,159 +1,75 @@
-// API helper functions for making requests to the backend
+import { z } from 'zod';
+import { userSchema, deviceSchema, notificationSchema, transactionSchema, rewardSchema, dashboardSchema, type User, type ApiResponse } from './types';
 
-import type {
-  User,
-  Device,
-  Notification,
-  Transaction,
-  Reward,
-  DashboardData,
-  ApiResponse,
-} from './types';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://eco-coin-bice.vercel.app';
-
-// Generic fetch wrapper with error handling
-async function fetchAPI<T>(
-  endpoint: string,
-  options?: RequestInit
-): Promise<ApiResponse<T>> {
+async function fetchAPI<T>(endpoint: string, schema: z.ZodType<T>, options?: RequestInit): Promise<ApiResponse<T>> {
   try {
-    const response = await fetch(`${API_URL}${endpoint}`, {
-      headers: {
-        'Content-Type': 'application/json',
-        ...options?.headers,
-      },
+    const response = await fetch(endpoint, {
       ...options,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', ...options?.headers },
     });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.error || 'An error occurred');
-    }
-
-    return data;
-  } catch (error: any) {
-    return {
+    const payload: unknown = await response.json();
+    const envelope = z.object({ success: z.boolean().optional(), data: z.unknown().optional(), error: z.string().optional() }).safeParse(payload);
+    if (!response.ok) return {
       success: false,
-      error: error.message || 'Network error',
+      error: envelope.success ? envelope.data.error || 'Request failed' : 'Request failed',
+      status: response.status,
+      uncertain: response.status >= 500,
     };
+    if (!envelope.success || !envelope.data.success) return { success: false, error: 'Invalid server response', uncertain: true };
+    const result = schema.safeParse(envelope.data.data);
+    return result.success ? { success: true, data: result.data } : { success: false, error: 'Invalid server response', uncertain: true };
+  } catch {
+    return { success: false, error: 'Unable to confirm the request. Check your connection and retry.', uncertain: true };
   }
 }
 
-// User API
+export const authApi = {
+  session: () => fetchAPI('/api/auth/session', userSchema),
+  logout: () => fetchAPI('/api/auth/logout', z.unknown(), { method: 'POST' }),
+};
 export const userApi = {
-  getById: (id: string) => fetchAPI<User>(`/api/users?id=${id}`),
-  getByEmail: (email: string) => fetchAPI<User>(`/api/users?email=${email}`),
-  getAll: () => fetchAPI<User[]>(`/api/users`),
-  create: (userData: Partial<User>) =>
-    fetchAPI<User>(`/api/users`, {
-      method: 'POST',
-      body: JSON.stringify(userData),
-    }),
-  update: (id: string, userData: Partial<User>) =>
-    fetchAPI<User>(`/api/users`, {
-      method: 'PUT',
-      body: JSON.stringify({ id, ...userData }),
-    }),
-  delete: (id: string) =>
-    fetchAPI<{}>(`/api/users?id=${id}`, { method: 'DELETE' }),
+  getCurrent: () => fetchAPI('/api/users', userSchema),
+  update: (profile: Pick<User, 'name' | 'avatar'>) => fetchAPI('/api/users', userSchema, {
+    method: 'PUT', body: JSON.stringify(profile),
+  }),
 };
-
-// Device API
 export const deviceApi = {
-  getById: (id: string) => fetchAPI<Device>(`/api/devices?id=${id}`),
-  getByUserId: (userId: string, isRecycled?: boolean) => {
-    const query = isRecycled !== undefined ? `&isRecycled=${isRecycled}` : '';
-    return fetchAPI<Device[]>(`/api/devices?userId=${userId}${query}`);
-  },
-  getAll: () => fetchAPI<Device[]>(`/api/devices`),
-  create: (deviceData: Partial<Device>) =>
-    fetchAPI<Device>(`/api/devices`, {
-      method: 'POST',
-      body: JSON.stringify(deviceData),
-    }),
-  update: (id: string, deviceData: Partial<Device>) =>
-    fetchAPI<Device>(`/api/devices`, {
-      method: 'PUT',
-      body: JSON.stringify({ id, ...deviceData }),
-    }),
-  delete: (id: string) =>
-    fetchAPI<{}>(`/api/devices?id=${id}`, { method: 'DELETE' }),
-  recycle: (deviceId: string, userId: string) =>
-    fetchAPI<{ device: Device; coinsAwarded: number; newBalance: number; co2Saved: number }>(
-      `/api/devices/recycle`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ deviceId, userId }),
-      }
-    ),
+  list: (isRecycled = false) => fetchAPI(`/api/devices?isRecycled=${isRecycled}`, z.array(deviceSchema)),
+  update: (id: string, name: string) => fetchAPI('/api/devices', deviceSchema, {
+    method: 'PUT', body: JSON.stringify({ id, name }),
+  }),
+  register: (code: string) => fetchAPI('/api/devices/register', z.object({ device: deviceSchema, coinsAwarded: z.number().finite(), newBalance: z.number().finite() }), {
+    method: 'POST', body: JSON.stringify({ code }),
+  }),
+  recycle: (deviceId: string) => fetchAPI('/api/devices/recycle', z.object({ device: deviceSchema, coinsAwarded: z.number().finite(), newBalance: z.number().finite(), co2Saved: z.number().finite() }), {
+    method: 'POST', body: JSON.stringify({ deviceId }),
+  }),
+  rotateCredentials: (deviceId: string, password: string) => fetchAPI('/api/devices/credentials', z.object({ deviceId: z.string(), secretKey: z.string().regex(/^[a-f0-9]{64}$/), protocolVersion: z.literal(1) }), {
+    method: 'POST', body: JSON.stringify({ deviceId, password }),
+  }),
 };
-
-// Notification API
 export const notificationApi = {
-  getByUserId: (userId: string, isRead?: boolean) => {
-    const query = isRead !== undefined ? `&isRead=${isRead}` : '';
-    return fetchAPI<Notification[]>(`/api/notifications?userId=${userId}${query}`);
-  },
-  create: (notificationData: Partial<Notification>) =>
-    fetchAPI<Notification>(`/api/notifications`, {
-      method: 'POST',
-      body: JSON.stringify(notificationData),
-    }),
-  markAsRead: (id: string) =>
-    fetchAPI<Notification>(`/api/notifications`, {
-      method: 'PUT',
-      body: JSON.stringify({ id, isRead: true }),
-    }),
-  delete: (id: string) =>
-    fetchAPI<{}>(`/api/notifications?id=${id}`, { method: 'DELETE' }),
+  list: (isRead = false) => fetchAPI(`/api/notifications?isRead=${isRead}`, z.array(notificationSchema)),
+  markAsRead: (id: string) => fetchAPI('/api/notifications', notificationSchema, {
+    method: 'PUT', body: JSON.stringify({ id, isRead: true }),
+  }),
 };
-
-// Transaction API
 export const transactionApi = {
-  getByUserId: (userId: string, type?: string) => {
-    const query = type ? `&type=${type}` : '';
-    return fetchAPI<Transaction[]>(`/api/transactions?userId=${userId}${query}`);
-  },
-  create: (transactionData: Partial<Transaction>) =>
-    fetchAPI<Transaction>(`/api/transactions`, {
-      method: 'POST',
-      body: JSON.stringify(transactionData),
-    }),
+  list: () => fetchAPI('/api/transactions', z.array(transactionSchema)),
 };
-
-// Reward API
+const redemptionSchema = z.object({
+  reward: rewardSchema, transactionId: z.string(), coinsDeducted: z.number().finite(),
+  newBalance: z.number().finite(), receiptHash: z.string(), settledAt: z.string(), idempotent: z.boolean(),
+});
+export type Redemption = z.infer<typeof redemptionSchema>;
 export const rewardApi = {
-  getById: (id: string) => fetchAPI<Reward>(`/api/rewards?id=${id}`),
-  getAll: (isActive?: boolean) => {
-    const query = isActive !== undefined ? `?isActive=${isActive}` : '';
-    return fetchAPI<Reward[]>(`/api/rewards${query}`);
-  },
-  create: (rewardData: Partial<Reward>) =>
-    fetchAPI<Reward>(`/api/rewards`, {
-      method: 'POST',
-      body: JSON.stringify(rewardData),
-    }),
-  update: (id: string, rewardData: Partial<Reward>) =>
-    fetchAPI<Reward>(`/api/rewards`, {
-      method: 'PUT',
-      body: JSON.stringify({ id, ...rewardData }),
-    }),
-  delete: (id: string) =>
-    fetchAPI<{}>(`/api/rewards?id=${id}`, { method: 'DELETE' }),
-  redeem: (rewardId: string, userId: string) =>
-    fetchAPI<{ reward: Reward; coinsDeducted: number; newBalance: number }>(
-      `/api/rewards/redeem`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ rewardId, userId }),
-      }
-    ),
+  list: () => fetchAPI('/api/rewards', z.array(rewardSchema)),
+  redeem: (rewardId: string, idempotencyKey: string) => fetchAPI('/api/rewards/redeem', redemptionSchema, {
+    method: 'POST', body: JSON.stringify({ rewardId, idempotencyKey }),
+  }),
 };
-
-// Dashboard API
 export const dashboardApi = {
-  getData: (userId: string) =>
-    fetchAPI<DashboardData>(`/api/dashboard?userId=${userId}`),
+  getData: () => fetchAPI('/api/dashboard', dashboardSchema),
 };

@@ -1,108 +1,41 @@
 #!/usr/bin/env node
-
-/**
- * Local MongoDB Server Runner
- *
- * Runs a standalone, persistent local MongoDB server using mongodb-memory-server
- * with storage saved to ./data/db so your data persists across restarts.
- *
- * Usage:
- *   npm run db
- *   node scripts/local-db.js
- */
-
-const fs = require('fs');
-const path = require('path');
-const { MongoMemoryServer } = require('mongodb-memory-server');
-const mongoose = require('mongoose');
-
-const DB_PATH = path.resolve(process.env.LOCAL_DB_PATH || './data/db');
-const PORT = parseInt(process.env.MONGODB_PORT || '27017', 10);
+const fs = require('node:fs');
+const path = require('node:path');
+const { MongoMemoryReplSet, MongoMemoryServer } = require('mongodb-memory-server');
 
 async function startLocalDB() {
-  if (!fs.existsSync(DB_PATH)) {
-    fs.mkdirSync(DB_PATH, { recursive: true });
-  }
-
-  console.log('--------------------------------------------------');
-  console.log('🍃 Starting Eco-Coin Local MongoDB Server...');
-  console.log(`📁 Database directory: ${DB_PATH}`);
-  console.log(`🔌 Target port: ${PORT}`);
-  console.log('--------------------------------------------------');
-
-  let server;
-  try {
-    server = await MongoMemoryServer.create({
-      instance: {
-        port: PORT,
-        dbPath: DB_PATH,
-        storageEngine: 'wiredTiger',
-        dbName: 'ecocoin',
-      },
-    });
-  } catch (err) {
-    if (err.message && err.message.includes('EADDRINUSE')) {
-      console.log(`⚠️ Port ${PORT} is already in use by another MongoDB instance.`);
-      console.log('Using the existing running instance...');
-      return;
-    }
-    console.error('Failed to start MongoDB server with custom storage:', err.message);
-    console.log('Falling back to pure in-memory server...');
-    server = await MongoMemoryServer.create({
-      instance: {
-        port: PORT,
-        dbName: 'ecocoin',
-      },
-    });
-  }
-
-  const uri = server.getUri() + 'ecocoin';
-  console.log(`\n✅ Local MongoDB server is UP and RUNNING!`);
-  console.log(`📡 Connection URI: ${uri}`);
-  console.log(`\nYou can now run:`);
-  console.log(`   npm run seed   (seed demo user and device data)`);
-  console.log(`   npm run dev    (start Next.js frontend and API)\n`);
-
-  // Optional: Check if database has users, seed if empty
-  try {
-    await mongoose.connect(uri);
-    const collections = await mongoose.connection.db.listCollections().toArray();
-    const hasUsers = collections.some((c) => c.name === 'users');
-    let userCount = 0;
-    if (hasUsers) {
-      userCount = await mongoose.connection.db.collection('users').countDocuments();
-    }
-    if (userCount === 0) {
-      console.log('🌱 Database is empty. Running initial seed...');
-      const seedScript = require('./seed-db-fn');
-      if (typeof seedScript === 'function') {
-        await seedScript(mongoose);
-        console.log('✅ Demo data seeded successfully!');
-      }
-    } else {
-      console.log(`📊 Existing database found (${userCount} user(s)).`);
-    }
-    await mongoose.disconnect();
-  } catch (seedErr) {
-    console.warn('Note: Auto-seed skipped:', seedErr.message);
-  }
-
+  if (process.env.NODE_ENV === 'production') throw new Error('Local database runner is for development only');
+  const dbPath = path.resolve(process.env.LOCAL_DB_PATH || './data/db');
+  const port = Number(process.env.MONGODB_PORT || 27017);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid local database port');
+  fs.mkdirSync(dbPath, { recursive: true });
+  // One persistent member; fail on bind/start errors rather than select another port or database.
+  const server = new MongoMemoryReplSet({
+    replSet: { count: 1, name: 'ecocoin-local', storageEngine: 'wiredTiger', ip: '127.0.0.1' },
+  });
+  // Preconfigure the member so replica-set startup uses start(true): never choose another port.
+  server.servers.push(new MongoMemoryServer({ instance: {
+    port, dbPath, ip: '127.0.0.1', replSet: 'ecocoin-local', storageEngine: 'wiredTiger',
+  } }));
+  await server.start();
+  console.log(`Local development replica set ready on loopback port ${port}. No records were seeded.`);
+  console.log(`Set MONGODB_URI=mongodb://127.0.0.1:${port}/ecocoin?replicaSet=ecocoin-local`);
+  let stopping = false;
   const shutdown = async () => {
-    console.log('\n🛑 Shutting down local MongoDB server...');
-    try {
-      await server.stop();
-      console.log('✅ Local MongoDB server stopped cleanly.');
-    } catch (e) {
-      // ignore
-    }
-    process.exit(0);
+    if (stopping) return;
+    stopping = true;
+    // Never clean persistent storage when shutting down.
+    await server.stop({ doCleanup: false });
   };
-
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  process.once('SIGINT', () => { void shutdown().catch(() => { process.exitCode = 1; }); });
+  process.once('SIGTERM', () => { void shutdown().catch(() => { process.exitCode = 1; }); });
+  return server;
 }
 
-startLocalDB().catch((err) => {
-  console.error('Fatal error starting local DB:', err);
-  process.exit(1);
-});
+if (require.main === module) {
+  startLocalDB().catch(() => {
+    console.error('Local replica set could not start. Check the configured port, data path and MongoDB binary availability. No fallback was attempted.');
+    process.exitCode = 1;
+  });
+}
+module.exports = startLocalDB;

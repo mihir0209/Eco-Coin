@@ -1,234 +1,101 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import crypto from 'crypto';
-import connectDB, { disconnectDB } from '@/lib/mongodb';
-import { POST as redeemHandler } from '@/app/api/rewards/redeem/route';
-import { NextRequest } from 'next/server';
+import { redeemReward } from '@/lib/settlement';
+import { disconnectDB } from '@/lib/mongodb';
 import Reward from '@/models/Reward';
 import User from '@/models/User';
 import Transaction from '@/models/Transaction';
+import { initializeSettlementFixtures, clearSettlementFixtures, createOwner } from '../device-settlement-fixtures';
 
-describe('Adversarial Reward Double-Spend & Idempotency Settlement Suite', () => {
-  beforeAll(async () => {
-    await connectDB();
+const signingSecret = crypto.randomBytes(32).toString('hex');
+function createReward(costInCoins = 60) {
+  return Reward.create({ title: 'Tree certificate', description: 'A fixture reward', category: 'environmental', costInCoins, isActive: true });
+}
+
+describe('Atomic redemption and user-scoped retry receipts', () => {
+  beforeAll(async () => { vi.stubEnv('ATTESTATION_SECRET', signingSecret); await initializeSettlementFixtures(); });
+  beforeEach(clearSettlementFixtures);
+  afterAll(async () => { await clearSettlementFixtures(); await disconnectDB(); vi.unstubAllEnvs(); });
+
+  it('allows only one concurrent redemption when the balance covers one reward', async () => {
+    const owner = await createOwner(100);
+    const reward = await createReward(100);
+    const results = await Promise.allSettled(Array.from({ length: 4 }, () => redeemReward(String(reward._id), String(owner._id), crypto.randomUUID())));
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    for (const result of results) if (result.status === 'rejected') expect(result.reason).toMatchObject({ status: 400 });
+    expect(await User.findById(owner._id)).toMatchObject({ totalEcoCoins: 0 });
+    expect(await Transaction.countDocuments({ userId: owner._id, type: 'redeem' })).toBe(1);
   });
 
-  afterAll(async () => {
-    await disconnectDB();
-  });
-
-  it('blocks parallel race conditions: exactly 1 redemption succeeds out of 10 concurrent attempts', async () => {
-    const user = await User.create({
-      name: 'Double Spend Attacker',
-      email: `attacker_${Date.now()}@test.com`,
-      password: 'password123',
-      totalEcoCoins: 100, // Only enough for 1 redemption
-    });
-
-    const reward = await Reward.create({
-      title: 'Limited Solar Charger',
-      description: 'Solar charger reward',
-      costInCoins: 100,
-      category: 'environmental',
-      isActive: true,
-    });
-
+  it('concurrent retries charge once and return the original receipt and balance snapshot', async () => {
+    const owner = await createOwner(200);
+    const reward = await createReward();
+    const key = crypto.randomUUID();
+    const results = await Promise.all(Array.from({ length: 4 }, () => redeemReward(String(reward._id), String(owner._id), key)));
+    expect(results.filter((result) => !result.idempotent)).toHaveLength(1);
+    for (const result of results) expect(result).toMatchObject({ transactionId: results[0].transactionId, receiptHash: results[0].receiptHash, newBalance: 140, coinsDeducted: 60 });
+    await redeemReward(String(reward._id), String(owner._id), crypto.randomUUID());
+    await Reward.updateOne({ _id: reward._id }, { $set: { title: 'Changed catalog', isActive: false, costInCoins: 150 } });
+    const retry = await redeemReward(String(reward._id), String(owner._id), key);
+    vi.stubEnv('ATTESTATION_SECRET', '');
     try {
-      // Fire 10 simultaneous redemption requests
-      const requests = Array.from({ length: 10 }).map((_, idx) => {
-        const req = new NextRequest('http://localhost:3000/api/rewards/redeem', {
-          method: 'POST',
-          body: JSON.stringify({
-            userId: user._id.toString(),
-            rewardId: reward._id.toString(),
-            idempotencyKey: `race_nonce_${idx}_${Date.now()}`,
-          }),
-        });
-        return redeemHandler(req);
-      });
-
-      const responses = await Promise.all(requests);
-      const statuses = responses.map((r) => r.status);
-
-      const successfulCount = statuses.filter((s) => s === 200).length;
-      const rejectedCount = statuses.filter((s) => s === 400 || s === 409).length;
-
-      expect(successfulCount).toBe(1);
-      expect(rejectedCount).toBe(9);
-
-      // Verify final balance is exactly 0 and never went negative
-      const updatedUser = await User.findById(user._id);
-      expect(updatedUser?.totalEcoCoins).toBe(0);
-
-      // Verify exactly 1 transaction was logged
-      const txs = await Transaction.find({ userId: user._id, type: 'redeem' });
-      expect(txs.length).toBe(1);
-      expect(txs[0].amount).toBe(-100);
-      expect(txs[0].receiptHash).toBeDefined();
-    } finally {
-      await Transaction.deleteMany({ userId: user._id });
-      await User.findByIdAndDelete(user._id);
-      await Reward.findByIdAndDelete(reward._id);
-    }
+      const retryWithoutSigning = await redeemReward(String(reward._id), String(owner._id), key);
+      expect(retryWithoutSigning).toMatchObject({ receiptHash: results[0].receiptHash, newBalance: 140, idempotent: true });
+    } finally { vi.stubEnv('ATTESTATION_SECRET', signingSecret); }
+    expect(retry).toMatchObject({ newBalance: 140, coinsDeducted: 60, receiptHash: results[0].receiptHash, idempotent: true });
+    expect(retry.reward).toMatchObject({ title: 'Tree certificate', costInCoins: 60 });
+    expect(await User.findById(owner._id)).toMatchObject({ totalEcoCoins: 80 });
+    expect(await Transaction.countDocuments({ userId: owner._id })).toBe(2);
   });
 
-  it('guarantees idempotency: retrying identical idempotencyKey does not double-charge balance', async () => {
-    const user = await User.create({
-      name: 'Idempotency Tester',
-      email: `idempotency_${Date.now()}@test.com`,
-      password: 'password123',
-      totalEcoCoins: 200,
-    });
-
-    const reward = await Reward.create({
-      title: 'Organic Tote Bag',
-      description: 'Eco-friendly cotton tote',
-      costInCoins: 60,
-      category: 'environmental',
-      isActive: true,
-    });
-
-    const fixedIdempotencyKey = `idem_key_${Date.now()}_secure`;
-
-    try {
-      // Request 1: initial submission
-      const req1 = new NextRequest('http://localhost:3000/api/rewards/redeem', {
-        method: 'POST',
-        body: JSON.stringify({
-          userId: user._id.toString(),
-          rewardId: reward._id.toString(),
-          idempotencyKey: fixedIdempotencyKey,
-        }),
-      });
-
-      const res1 = await redeemHandler(req1);
-      expect(res1.status).toBe(200);
-      const json1 = await res1.json();
-      expect(json1.success).toBe(true);
-      expect(json1.data.coinsDeducted).toBe(60);
-      expect(json1.data.newBalance).toBe(140);
-      const receiptHash1 = json1.data.receiptHash;
-      expect(receiptHash1).toBeDefined();
-
-      // Request 2: duplicate submission with same idempotency key (network retry simulation)
-      const req2 = new NextRequest('http://localhost:3000/api/rewards/redeem', {
-        method: 'POST',
-        headers: {
-          'X-Idempotency-Key': fixedIdempotencyKey,
-        },
-        body: JSON.stringify({
-          userId: user._id.toString(),
-          rewardId: reward._id.toString(),
-        }),
-      });
-
-      const res2 = await redeemHandler(req2);
-      expect(res2.status).toBe(200);
-      const json2 = await res2.json();
-      expect(json2.success).toBe(true);
-      expect(json2.idempotent).toBe(true);
-      expect(json2.data.receiptHash).toBe(receiptHash1);
-
-      // Verify balance was only deducted ONCE
-      const finalUser = await User.findById(user._id);
-      expect(finalUser?.totalEcoCoins).toBe(140);
-
-      // Verify only 1 transaction exists for this idempotency key
-      const txs = await Transaction.find({ idempotencyKey: fixedIdempotencyKey });
-      expect(txs.length).toBe(1);
-    } finally {
-      await Transaction.deleteMany({ userId: user._id });
-      await User.findByIdAndDelete(user._id);
-      await Reward.findByIdAndDelete(reward._id);
-    }
+  it('scopes keys to users and rejects reuse for another reward without charging either user twice', async () => {
+    const first = await createOwner(200);
+    const second = await createOwner(200);
+    const reward = await createReward();
+    const otherReward = await createReward(20);
+    const key = crypto.randomUUID();
+    const a = await redeemReward(String(reward._id), String(first._id), key);
+    const b = await redeemReward(String(reward._id), String(second._id), key);
+    expect(a.transactionId).not.toBe(b.transactionId);
+    await expect(redeemReward(String(otherReward._id), String(first._id), key)).rejects.toMatchObject({ status: 409 });
+    expect(await User.findById(first._id)).toMatchObject({ totalEcoCoins: 140 });
+    expect(await User.findById(second._id)).toMatchObject({ totalEcoCoins: 140 });
+    expect(await Transaction.countDocuments({ idempotencyKey: key })).toBe(2);
   });
 
-  it('rejects redemption of inactive rewards', async () => {
-    const user = await User.create({
-      name: 'Inactive Tester',
-      email: `inactive_${Date.now()}@test.com`,
-      password: 'password123',
-      totalEcoCoins: 500,
-    });
-
-    const inactiveReward = await Reward.create({
-      title: 'Discontinued Bamboo Cutlery',
-      description: 'Out of circulation',
-      costInCoins: 50,
-      category: 'other',
-      isActive: false,
-    });
-
+  it('rolls back the debit when receipt persistence fails', async () => {
+    const owner = await createOwner(200);
+    const reward = await createReward();
+    const failure = vi.spyOn(Transaction, 'create').mockRejectedValueOnce(new Error('Receipt storage failed'));
     try {
-      const req = new NextRequest('http://localhost:3000/api/rewards/redeem', {
-        method: 'POST',
-        body: JSON.stringify({
-          userId: user._id.toString(),
-          rewardId: inactiveReward._id.toString(),
-        }),
-      });
-
-      const res = await redeemHandler(req);
-      expect(res.status).toBe(400);
-      const json = await res.json();
-      expect(json.error).toMatch(/no longer active/i);
-
-      // Balance untouched
-      const checkUser = await User.findById(user._id);
-      expect(checkUser?.totalEcoCoins).toBe(500);
-    } finally {
-      await User.findByIdAndDelete(user._id);
-      await Reward.findByIdAndDelete(inactiveReward._id);
-    }
+      await expect(redeemReward(String(reward._id), String(owner._id), crypto.randomUUID())).rejects.toThrow('Receipt storage failed');
+    } finally { failure.mockRestore(); }
+    expect(await User.findById(owner._id)).toMatchObject({ totalEcoCoins: 200 });
+    expect(await Transaction.countDocuments()).toBe(0);
   });
 
-  it('cryptographic receipt verification: validates HMAC-SHA256 signature integrity', async () => {
-    const user = await User.create({
-      name: 'HMAC Tester',
-      email: `hmac_${Date.now()}@test.com`,
-      password: 'password123',
-      totalEcoCoins: 100,
-    });
-
-    const reward = await Reward.create({
-      title: 'Tree Certificate',
-      description: 'Verified plantation',
-      costInCoins: 40,
-      category: 'environmental',
-      isActive: true,
-    });
-
-    const nonce = `audit_sig_${Date.now()}`;
-
+  it('rejects inactive rewards, missing keys and missing signing configuration before debit', async () => {
+    const owner = await createOwner(200);
+    const reward = await createReward();
+    await Reward.updateOne({ _id: reward._id }, { $set: { isActive: false } });
+    await expect(redeemReward(String(reward._id), String(owner._id), crypto.randomUUID())).rejects.toMatchObject({ status: 400 });
+    await expect(redeemReward(String(reward._id), String(owner._id), '')).rejects.toMatchObject({ status: 400 });
+    vi.stubEnv('ATTESTATION_SECRET', '');
     try {
-      const req = new NextRequest('http://localhost:3000/api/rewards/redeem', {
-        method: 'POST',
-        body: JSON.stringify({
-          userId: user._id.toString(),
-          rewardId: reward._id.toString(),
-          idempotencyKey: nonce,
-        }),
-      });
+      await expect(redeemReward(String(reward._id), String(owner._id), crypto.randomUUID())).rejects.toMatchObject({ status: 503 });
+    } finally { vi.stubEnv('ATTESTATION_SECRET', signingSecret); }
+    expect(await User.findById(owner._id)).toMatchObject({ totalEcoCoins: 200 });
+  });
 
-      const res = await redeemHandler(req);
-      expect(res.status).toBe(200);
-      const json = await res.json();
-
-      const { receiptHash, settledAt } = json.data;
-      expect(typeof receiptHash).toBe('string');
-      expect(receiptHash.length).toBe(64); // SHA-256 hex string
-
-      // Recompute expected HMAC
-      const payload = `${user._id.toString()}:${reward._id.toString()}:40:${new Date(settledAt).toISOString()}:${nonce}`;
-      const expectedHash = crypto
-        .createHmac('sha256', process.env.ATTESTATION_SECRET || 'eco-coin-settlement-secret')
-        .update(payload)
-        .digest('hex');
-
-      expect(receiptHash).toBe(expectedHash);
-    } finally {
-      await Transaction.deleteMany({ userId: user._id });
-      await User.findByIdAndDelete(user._id);
-      await Reward.findByIdAndDelete(reward._id);
-    }
+  it('authenticates the receipt transaction, user, reward, amount, resulting balance, time and retry key', async () => {
+    const owner = await createOwner(100);
+    const reward = await createReward(40);
+    const key = crypto.randomUUID();
+    const result = await redeemReward(String(reward._id), String(owner._id), key);
+    const expected = crypto.createHmac('sha256', signingSecret).update(JSON.stringify([
+      'eco-coin-redemption-v1', result.transactionId, String(owner._id), String(reward._id), 40, 60, result.settledAt, key,
+    ])).digest('hex');
+    expect(result.receiptHash).toBe(expected);
+    expect(await Transaction.findById(result.transactionId)).toMatchObject({ amount: -40, status: 'settled', receiptHash: expected });
   });
 });

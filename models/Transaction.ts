@@ -1,7 +1,6 @@
-import mongoose, { Schema, model, models, Document } from 'mongoose';
+import mongoose, { Schema, model, models, Document, type Model } from 'mongoose';
 
 export interface ITransaction extends Document {
-  _id: string;
   userId: mongoose.Types.ObjectId;
   type: 'earn' | 'redeem' | 'recycle';
   amount: number;
@@ -11,6 +10,7 @@ export interface ITransaction extends Document {
   idempotencyKey?: string;
   receiptHash?: string;
   status?: 'settled' | 'pending' | 'failed';
+  settlementResult?: Record<string, unknown>;
   timestamp: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -55,6 +55,9 @@ const TransactionSchema = new Schema<ITransaction>(
       enum: ['settled', 'pending', 'failed'],
       default: 'settled',
     },
+    settlementResult: {
+      type: Schema.Types.Mixed,
+    },
     timestamp: {
       type: Date,
       default: Date.now,
@@ -68,8 +71,15 @@ const TransactionSchema = new Schema<ITransaction>(
 // Index for better query performance
 TransactionSchema.index({ userId: 1, timestamp: -1 });
 TransactionSchema.index({ type: 1 });
-TransactionSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
+TransactionSchema.index(
+  { userId: 1, idempotencyKey: 1 },
+  {
+    name: 'user_redemption_idempotency',
+    unique: true,
+    partialFilterExpression: { type: 'redeem', idempotencyKey: { $type: 'string' } },
+  }
+);
 
-const Transaction = models.Transaction || model<ITransaction>('Transaction', TransactionSchema);
+const Transaction = (models.Transaction as Model<ITransaction> | undefined) || model<ITransaction>('Transaction', TransactionSchema);
 
 export default Transaction;

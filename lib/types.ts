@@ -1,89 +1,50 @@
-// Type definitions for the application
+import { z } from 'zod';
 
-export interface User {
-  _id: string;
-  name: string;
-  email: string;
-  avatar?: string;
-  totalEcoCoins: number;
-  devicesOwned: number;
-  devicesRecycled: number;
-  co2Saved: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface Device {
-  _id: string;
-  userId: string;
-  name: string;
-  type: 'smartphone' | 'laptop' | 'monitor' | 'tablet' | 'other';
-  health: number;
-  eolPrediction: string;
-  ecoCoins: number;
-  status: 'good' | 'warning' | 'critical';
-  lastCheck: string;
-  batteryHealth?: number;
-  performanceScore: number;
-  isRecycled: boolean;
-  recycledAt?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface Notification {
-  _id: string;
-  userId: string;
-  deviceId: string;
-  deviceName: string;
-  message: string;
-  type: 'critical' | 'warning' | 'info';
-  ecoCoins: number;
-  isRead: boolean;
-  timestamp: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface Transaction {
-  _id: string;
-  userId: string;
-  type: 'earn' | 'redeem' | 'recycle';
-  amount: number;
-  description: string;
-  deviceId?: string;
-  rewardId?: string;
-  timestamp: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface Reward {
-  _id: string;
-  title: string;
-  description: string;
-  costInCoins: number;
-  category: 'discount' | 'environmental' | 'donation' | 'other';
-  isActive: boolean;
-  imageUrl?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface DashboardData {
-  user: User;
-  devices: Device[];
-  recycledDevices: Device[];
-  recentTransactions: Transaction[];
-  earnings: {
-    thisMonth: number;
-    lastMonth: number;
-    allTime: number;
-  };
-}
-
+const id = z.string().regex(/^[a-f0-9]{24}$/i);
+const timestamp = z.string().datetime({ offset: true });
+const timestamps = { createdAt: timestamp, updatedAt: timestamp };
+export const userSchema = z.object({
+  _id: id, name: z.string(), email: z.string(), avatar: z.string().optional(),
+  totalEcoCoins: z.number().finite(), devicesOwned: z.number().int().nonnegative(),
+  devicesRecycled: z.number().int().nonnegative(), co2Saved: z.number().finite(), ...timestamps,
+});
+export type User = z.infer<typeof userSchema>;
+export const deviceSchema = z.object({
+  _id: id, userId: id, name: z.string(),
+  type: z.enum(['smartphone', 'laptop', 'monitor', 'tablet', 'smartwatch', 'desktop', 'other']),
+  health: z.number().finite(), eolPrediction: z.string(), ecoCoins: z.number().finite(),
+  status: z.enum(['good', 'warning', 'critical']), lastCheck: timestamp,
+  batteryHealth: z.number().finite().optional(), performanceScore: z.number().finite(),
+  isRecycled: z.boolean(), recycledAt: timestamp.optional(), ...timestamps,
+});
+export type Device = z.infer<typeof deviceSchema>;
+export const notificationSchema = z.object({
+  _id: id, userId: id, deviceId: id, deviceName: z.string(), message: z.string(),
+  type: z.enum(['critical', 'warning', 'info']), ecoCoins: z.number().finite(),
+  isRead: z.boolean(), timestamp, ...timestamps,
+});
+export type Notification = z.infer<typeof notificationSchema>;
+export const transactionSchema = z.object({
+  _id: id, userId: id, type: z.enum(['earn', 'redeem', 'recycle']), amount: z.number().finite(),
+  description: z.string(), deviceId: id.optional(), rewardId: id.optional(), timestamp, ...timestamps,
+});
+export type Transaction = z.infer<typeof transactionSchema>;
+export const rewardSchema = z.object({
+  _id: id, title: z.string(), description: z.string(), costInCoins: z.number().finite().nonnegative(),
+  category: z.enum(['discount', 'environmental', 'donation', 'other']), isActive: z.boolean(),
+  imageUrl: z.string().optional(), ...timestamps,
+});
+export type Reward = z.infer<typeof rewardSchema>;
+export const dashboardSchema = z.object({
+  user: userSchema, devices: z.array(deviceSchema), recycledDevices: z.array(deviceSchema),
+  recentTransactions: z.array(transactionSchema),
+  earnings: z.object({ thisMonth: z.number().finite(), lastMonth: z.number().finite(), allTime: z.number().finite() }),
+});
+export type DashboardData = z.infer<typeof dashboardSchema>;
 export interface ApiResponse<T> {
   success: boolean;
   data?: T;
   error?: string;
+  status?: number;
+  uncertain?: boolean;
 }

@@ -1,117 +1,65 @@
 import mongoose from 'mongoose';
-import { autoSeedIfEmpty } from './seed';
-
-const DEFAULT_LOCAL_URI = 'mongodb://127.0.0.1:27017/ecocoin';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 
 interface MongooseCache {
   conn: typeof mongoose | null;
   promise: Promise<typeof mongoose> | null;
-  serverInstance?: any;
-  serverUri?: string;
+  serverInstance?: { stop(): Promise<unknown> };
 }
 
 declare global {
   var mongooseCache: MongooseCache | undefined;
 }
 
-let cached: MongooseCache = global.mongooseCache || {
-  conn: null,
-  promise: null,
-  serverInstance: undefined,
-  serverUri: undefined,
-};
-
-if (!global.mongooseCache) {
-  global.mongooseCache = cached;
-}
-
-async function startMemoryServer(): Promise<{ uri: string; server: any }> {
-  if (cached.serverInstance && cached.serverUri) {
-    return { uri: cached.serverUri, server: cached.serverInstance };
-  }
-
-  const { MongoMemoryServer } = await import('mongodb-memory-server');
-  const server = await MongoMemoryServer.create({
-    instance: {
-      dbName: 'ecocoin',
-    },
-  });
-
-  const uri = server.getUri();
-  cached.serverInstance = server;
-  cached.serverUri = uri;
-  return { uri, server };
-}
+const cached: MongooseCache = global.mongooseCache ??= { conn: null, promise: null };
 
 async function connectDB(): Promise<typeof mongoose> {
-  if (cached.conn && cached.conn.connection.readyState === 1) {
-    return cached.conn;
+  const uri = process.env.MONGODB_URI?.trim();
+  if (!uri) throw new Error('MONGODB_URI must be explicitly configured');
+  if (uri === 'memory' && !['development', 'test'].includes(process.env.NODE_ENV ?? '')) {
+    throw new Error('Memory database is permitted only in development or test');
   }
-
+  if (cached.conn?.connection.readyState === 1) return cached.conn;
   if (!cached.promise) {
     cached.promise = (async () => {
-      const targetUri = process.env.MONGODB_URI || DEFAULT_LOCAL_URI;
-
-      // If user configured MONGODB_URI explicitly as "memory" or "embedded"
-      if (targetUri === 'memory' || targetUri === 'embedded') {
-        const { uri } = await startMemoryServer();
-        const conn = await mongoose.connect(uri, { bufferCommands: false, dbName: 'ecocoin' });
-        console.log(`✅ Embedded MongoMemoryServer connected at: ${uri}`);
-        await autoSeedIfEmpty();
-        return conn;
-      }
-
-      // If we already spun up an in-memory server in this runtime
-      if (cached.serverUri) {
-        const conn = await mongoose.connect(cached.serverUri, { bufferCommands: false, dbName: 'ecocoin' });
-        return conn;
-      }
-
-      // Try connecting to target URI first (with a short timeout to prevent blocking if offline)
+      let connectionUri = uri;
       try {
-        const conn = await mongoose.connect(targetUri, {
-          bufferCommands: false,
-          serverSelectionTimeoutMS: 2000,
-          connectTimeoutMS: 3000,
-          dbName: 'ecocoin',
-        });
-        console.log(`✅ MongoDB connected successfully to ${targetUri}`);
-        await autoSeedIfEmpty();
-        return conn;
-      } catch (err: any) {
-        console.warn(
-          `⚠️ Could not connect to MongoDB at ${targetUri} (${err.message || 'connection failed'}). Falling back to embedded local MongoMemoryServer...`
-        );
-
-        const { uri } = await startMemoryServer();
-        const conn = await mongoose.connect(uri, { bufferCommands: false, dbName: 'ecocoin' });
-        console.log(`✅ Embedded local MongoMemoryServer started and connected at: ${uri}`);
-        await autoSeedIfEmpty();
-        return conn;
+        if (uri === 'memory') {
+          const server = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
+          cached.serverInstance = server;
+          connectionUri = server.getUri('ecocoin');
+        }
+        return await mongoose.connect(connectionUri, { serverSelectionTimeoutMS: 5000 });
+      } catch {
+        if (cached.serverInstance) {
+          await cached.serverInstance.stop();
+          cached.serverInstance = undefined;
+        }
+        // Driver errors can include credentials or hosts. Keep connection details private.
+        throw new Error('Database connection failed');
       }
     })();
   }
-
   try {
     cached.conn = await cached.promise;
-  } catch (e) {
+    return cached.conn;
+  } catch (error) {
     cached.promise = null;
-    throw e;
+    throw error;
   }
-
-  return cached.conn;
 }
 
 export async function disconnectDB(): Promise<void> {
-  if (cached.conn) {
+  try {
+    if (cached.promise) await cached.promise.catch(() => undefined);
     await mongoose.disconnect();
+  } finally {
     cached.conn = null;
     cached.promise = null;
-  }
-  if (cached.serverInstance) {
-    await cached.serverInstance.stop();
-    cached.serverInstance = undefined;
-    cached.serverUri = undefined;
+    if (cached.serverInstance) {
+      await cached.serverInstance.stop();
+      cached.serverInstance = undefined;
+    }
   }
 }
 

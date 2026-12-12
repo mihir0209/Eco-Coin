@@ -1,42 +1,85 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import connectDB, { disconnectDB } from '@/lib/mongodb';
-import User from '@/models/User';
-import Device from '@/models/Device';
-import DeviceCode from '@/models/DeviceCode';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import type connectDatabase from '@/lib/mongodb';
+import type { disconnectDB as disconnectDatabase } from '@/lib/mongodb';
 
-describe('Local Database & Connection Suite', () => {
-  beforeAll(async () => {
+const mocks = vi.hoisted(() => {
+  const stop = vi.fn().mockResolvedValue(undefined);
+  const getUri = vi.fn().mockReturnValue('mongodb://127.0.0.1:27018/ecocoin?replicaSet=test');
+  const connection = { readyState: 0 };
+  const driver = { connection, connect: vi.fn(), disconnect: vi.fn().mockResolvedValue(undefined) };
+  return { driver, stop, getUri, create: vi.fn().mockResolvedValue({ stop, getUri }) };
+});
+vi.mock('mongoose', () => ({ default: mocks.driver }));
+vi.mock('mongodb-memory-server', () => ({ MongoMemoryReplSet: { create: mocks.create } }));
+
+let connectDB: typeof connectDatabase;
+let disconnectDB: typeof disconnectDatabase;
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  vi.resetModules();
+  delete global.mongooseCache;
+  mocks.driver.connection.readyState = 0;
+  mocks.driver.connect.mockImplementation(async () => {
+    mocks.driver.connection.readyState = 1;
+    return mocks.driver;
+  });
+  vi.stubEnv('NODE_ENV', 'test');
+  vi.stubEnv('MONGODB_URI', 'mongodb://localhost:27017/disposable?replicaSet=test');
+  // Intentionally reload the module to isolate its process-global connection boundary.
+  ({ default: connectDB, disconnectDB } = await import('@/lib/mongodb'));
+});
+afterEach(async () => {
+  await disconnectDB();
+  delete global.mongooseCache;
+  vi.unstubAllEnvs();
+});
+
+describe('Explicit database connector', () => {
+  it('preserves the configured URI/database and shares concurrent connections', async () => {
+    const [first, second] = await Promise.all([connectDB(), connectDB()]);
+    expect(first).toBe(second);
+    expect(mocks.driver.connect).toHaveBeenCalledTimes(1);
+    expect(mocks.driver.connect).toHaveBeenCalledWith('mongodb://localhost:27017/disposable?replicaSet=test', expect.any(Object));
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('fails closed on a configured connection failure, without exposing its URI', async () => {
+    mocks.driver.connect.mockRejectedValueOnce(new Error('mongodb://user:private@host/unavailable'));
+    await expect(connectDB()).rejects.toThrow('Database connection failed');
+    expect(mocks.create).not.toHaveBeenCalled();
+    await expect(connectDB()).resolves.toBe(mocks.driver);
+    expect(mocks.driver.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it('requires an explicit URI', async () => {
+    vi.stubEnv('MONGODB_URI', '');
+    await expect(connectDB()).rejects.toThrow('MONGODB_URI must be explicitly configured');
+    expect(mocks.driver.connect).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('starts a transaction-capable replica only after explicit memory opt-in', async () => {
+    vi.stubEnv('MONGODB_URI', 'memory');
     await connectDB();
-  });
-
-  afterAll(async () => {
+    expect(mocks.create).toHaveBeenCalledWith({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
+    expect(mocks.getUri).toHaveBeenCalledWith('ecocoin');
     await disconnectDB();
+    expect(mocks.stop).toHaveBeenCalledTimes(1);
   });
 
-  it('connects to local database successfully', async () => {
-    const conn = await connectDB();
-    expect(conn.connection.readyState).toBe(1);
-    expect(conn.connection.name).toBe('ecocoin');
+  it('rejects memory mode in production', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('MONGODB_URI', 'memory');
+    await expect(connectDB()).rejects.toThrow('Memory database is permitted only in development or test');
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.driver.connect).not.toHaveBeenCalled();
   });
 
-  it('reuses the cached connection across repeated calls', async () => {
-    const conn1 = await connectDB();
-    const conn2 = await connectDB();
-    expect(conn1).toBe(conn2);
-  });
-
-  it('auto-seeds the initial demo user if database is fresh', async () => {
-    const user = await User.findOne({ email: 'mihir.patil22@pccoepune.org' });
-    expect(user).not.toBeNull();
-    expect(user?.name).toBe('Mihir Patil');
-    expect(user?.totalEcoCoins).toBe(1250);
-  });
-
-  it('contains seeded demo devices and device codes', async () => {
-    const devices = await Device.find({});
-    expect(devices.length).toBeGreaterThanOrEqual(3);
-
-    const codes = await DeviceCode.find({});
-    expect(codes.length).toBeGreaterThanOrEqual(10);
+  it('stops an opted-in replica when its connection fails', async () => {
+    vi.stubEnv('MONGODB_URI', 'memory');
+    mocks.driver.connect.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(connectDB()).rejects.toThrow('Database connection failed');
+    expect(mocks.stop).toHaveBeenCalledTimes(1);
   });
 });

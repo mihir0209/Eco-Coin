@@ -1,96 +1,66 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import connectDB, { disconnectDB } from '@/lib/mongodb';
-import { POST as registerHandler } from '@/app/api/auth/register/route';
-import { POST as loginHandler } from '@/app/api/auth/login/route';
-import { NextRequest } from 'next/server';
+import { POST as register } from '@/app/api/auth/register/route';
+import { POST as login } from '@/app/api/auth/login/route';
+import { GET as current } from '@/app/api/auth/session/route';
+import { POST as logout } from '@/app/api/auth/logout/route';
 import User from '@/models/User';
-
-function createRequest(url: string, body: any) {
-  return new NextRequest(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+import Session from '@/models/Session';
+import { request, dummyPassword } from './helpers';
+import { verifyPassword } from '@/lib/password';
+import { SESSION_COOKIE } from '@/lib/auth';
+import { createHash } from 'crypto';
+describe('Authentication lifecycle', () => {
+  const email = 'dummy-auth@example.test';
+  beforeAll(async () => { await connectDB(); });
+  afterAll(async () => { await disconnectDB(); });
+  it('requires fields and same-origin even for login and registration', async () => {
+    expect((await register(request('/api/auth/register', '', 'POST', { name: 'Dummy' }))).status).toBe(400);
+    expect((await login(request('/api/auth/login', '', 'POST', { email, password: dummyPassword }, null))).status).toBe(403);
+    expect((await register(request('/api/auth/register', '', 'POST', { name: 'Dummy', email, password: dummyPassword }, 'https://attacker.test'))).status).toBe(403);
   });
-}
-
-describe('Auth API Routes Suite', () => {
-  beforeAll(async () => {
-    await connectDB();
-  });
-
-  afterAll(async () => {
-    await disconnectDB();
-  });
-
-  const testEmail = `auth_test_${Date.now()}@example.com`;
-  const testPassword = 'password123';
-
-  it('rejects registration when fields are missing', async () => {
-    const req = createRequest('http://localhost:3000/api/auth/register', {
-      name: 'Incomplete',
-    });
-    const res = await registerHandler(req);
-    expect(res.status).toBe(400);
-    const json = await res.json();
-    expect(json.error).toMatch(/required/i);
-  });
-
-  it('registers a new user successfully', async () => {
-    const req = createRequest('http://localhost:3000/api/auth/register', {
-      name: 'Auth Test User',
-      email: testEmail,
-      password: testPassword,
-    });
-    const res = await registerHandler(req);
-    expect(res.status).toBe(201);
-    const json = await res.json();
-    expect(json.success).toBe(true);
-    expect(json.data.email).toBe(testEmail);
-    expect(json.data.totalEcoCoins).toBe(0);
-  });
-
-  it('rejects registration with a duplicate email', async () => {
-    const req = createRequest('http://localhost:3000/api/auth/register', {
-      name: 'Duplicate User',
-      email: testEmail,
-      password: testPassword,
-    });
-    const res = await registerHandler(req);
-    expect(res.status).toBe(400);
-    const json = await res.json();
-    expect(json.error).toMatch(/already exists/i);
-  });
-
-  it('rejects login with missing credentials', async () => {
-    const req = createRequest('http://localhost:3000/api/auth/login', {
-      email: testEmail,
-    });
-    const res = await loginHandler(req);
-    expect(res.status).toBe(400);
-  });
-
-  it('rejects login with invalid password', async () => {
-    const req = createRequest('http://localhost:3000/api/auth/login', {
-      email: testEmail,
-      password: 'wrongpassword',
-    });
-    const res = await loginHandler(req);
-    expect(res.status).toBe(401);
-  });
-
-  it('logs in successfully with valid credentials', async () => {
-    const req = createRequest('http://localhost:3000/api/auth/login', {
-      email: testEmail,
-      password: testPassword,
-    });
-    const res = await loginHandler(req);
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json.success).toBe(true);
-    expect(json.data.email).toBe(testEmail);
+  it('hashes registration passwords, issues private expiring sessions and revokes on logout', async () => {
+    const response = await register(request('/api/auth/register', '', 'POST', { name: 'Dummy', email, password: dummyPassword }));
+    expect(response.status).toBe(201);
+    const json = await response.json();
     expect(json.data.password).toBeUndefined();
-
-    // Clean up
-    await User.deleteOne({ email: testEmail });
+    expect(json.data.passwordHash).toBeUndefined();
+    expect(json.data.isAdmin).toBeUndefined();
+    const stored = await User.findOne({ email }).select('+password +passwordHash').orFail();
+    expect(stored.password).toBeUndefined();
+    if (!stored.passwordHash) throw new Error('Registered account has no password hash');
+    expect(await verifyPassword(dummyPassword, stored.passwordHash)).toBe(true);
+    expect((await User.findOne({ email }).orFail()).passwordHash).toBeUndefined();
+    const token = response.cookies.get(SESSION_COOKIE)!.value;
+    const cookie = `${SESSION_COOKIE}=${token}`;
+    expect(response.headers.get('set-cookie')).toMatch(/HttpOnly/i);
+    const session = await Session.findOne({ userId: stored._id }).select('+tokenHash').orFail();
+    expect(session.tokenHash).toBe(createHash('sha256').update(token).digest('hex'));
+    expect(session.expiresAt.getTime()).toBeGreaterThan(Date.now());
+    expect((await current(request('/api/auth/session', cookie))).status).toBe(200);
+    expect((await logout(request('/api/auth/logout', cookie, 'POST', {}, null))).status).toBe(403);
+    expect((await logout(request('/api/auth/logout', cookie, 'POST', {}))).status).toBe(200);
+    expect((await current(request('/api/auth/session', cookie))).status).toBe(401);
+    expect(await Session.exists({ _id: session._id })).toBeNull();
+  });
+  it('rejects duplicates and invalid credentials; rejects expired sessions before TTL cleanup', async () => {
+    expect((await register(request('/api/auth/register', '', 'POST', { name: 'Duplicate', email, password: dummyPassword }))).status).toBe(400);
+    expect((await login(request('/api/auth/login', '', 'POST', { email, password: 'wrong-password' }))).status).toBe(401);
+    const response = await login(request('/api/auth/login', '', 'POST', { email, password: dummyPassword }));
+    expect(response.status).toBe(200);
+    const token = response.cookies.get(SESSION_COOKIE)!.value;
+    await Session.updateOne({ tokenHash: createHash('sha256').update(token).digest('hex') }, { $set: { expiresAt: new Date(0) } });
+    expect((await current(request('/api/auth/session', `${SESSION_COOKIE}=${token}`))).status).toBe(401);
+  });
+  it('migrates legacy plaintext only after successful login', async () => {
+    const legacyEmail = 'legacy-dummy@example.test';
+    const inserted = await User.collection.insertOne({ name: 'Legacy dummy', email: legacyEmail, password: dummyPassword });
+    expect((await User.findById(inserted.insertedId).orFail()).password).toBeUndefined();
+    expect((await login(request('/api/auth/login', '', 'POST', { email: legacyEmail, password: 'wrong-password' }))).status).toBe(401);
+    expect((await User.collection.findOne({ _id: inserted.insertedId }))!.password).toBe(dummyPassword);
+    expect((await login(request('/api/auth/login', '', 'POST', { email: legacyEmail, password: dummyPassword }))).status).toBe(200);
+    const migrated = (await User.collection.findOne({ _id: inserted.insertedId }))!;
+    expect(migrated.password).toBeUndefined();
+    expect(await verifyPassword(dummyPassword, migrated.passwordHash)).toBe(true);
   });
 });

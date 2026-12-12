@@ -1,11 +1,9 @@
-import mongoose, { Schema, model, models, Document } from 'mongoose';
-import crypto from 'crypto';
+import mongoose, { Schema, model, models, Document, type Model } from 'mongoose';
 
 export interface IDevice extends Document {
-  _id: string;
   userId: mongoose.Types.ObjectId;
   name: string;
-  type: 'smartphone' | 'laptop' | 'monitor' | 'tablet' | 'other';
+  type: 'smartphone' | 'laptop' | 'monitor' | 'tablet' | 'desktop' | 'smartwatch' | 'other';
   health: number;
   eolPrediction: string;
   ecoCoins: number;
@@ -16,6 +14,8 @@ export interface IDevice extends Document {
   isRecycled: boolean;
   recycledAt?: Date;
   secretKey?: string;
+  keyProtocolVersion?: number;
+  credentialRotatedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -34,7 +34,7 @@ const DeviceSchema = new Schema<IDevice>(
     },
     type: {
       type: String,
-      enum: ['smartphone', 'laptop', 'monitor', 'tablet', 'other'],
+      enum: ['smartphone', 'laptop', 'monitor', 'tablet', 'desktop', 'smartwatch', 'other'],
       required: true,
     },
     health: {
@@ -81,11 +81,28 @@ const DeviceSchema = new Schema<IDevice>(
     },
     secretKey: {
       type: String,
-      default: () => crypto.randomBytes(32).toString('hex'),
+      select: false,
+    },
+    keyProtocolVersion: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+    credentialRotatedAt: {
+      type: Date,
+      select: false,
     },
   },
   {
     timestamps: true,
+    toJSON: {
+      transform(_document, value) {
+        delete value.secretKey;
+        delete value.keyProtocolVersion;
+        delete value.credentialRotatedAt;
+        return value;
+      },
+    },
   }
 );
 
@@ -93,6 +110,6 @@ const DeviceSchema = new Schema<IDevice>(
 DeviceSchema.index({ userId: 1, isRecycled: 1 });
 DeviceSchema.index({ status: 1 });
 
-const Device = models.Device || model<IDevice>('Device', DeviceSchema);
+const Device = (models.Device as Model<IDevice> | undefined) || model<IDevice>('Device', DeviceSchema);
 
 export default Device;

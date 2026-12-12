@@ -1,101 +1,39 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import connectDB, { disconnectDB } from '@/lib/mongodb';
 import { GET, POST, PUT, DELETE } from '@/app/api/notifications/route';
-import { NextRequest } from 'next/server';
 import User from '@/models/User';
 import Device from '@/models/Device';
 import Notification from '@/models/Notification';
-
-describe('Notifications API Suite', () => {
-  let testUser: any;
-  let testDevice: any;
-  let testNotificationId: string;
-
+import { request, sessionCookie, dummyPassword } from './helpers';
+describe('Owner notification boundaries', () => {
+  let cookie: string, notificationId: string, otherId: string;
   beforeAll(async () => {
     await connectDB();
-    testUser = await User.create({
-      name: 'Notification Tester',
-      email: `notiftest_${Date.now()}@example.com`,
-      password: 'password123',
-    });
-    testDevice = await Device.create({
-      userId: testUser._id,
-      name: 'Device For Notif',
-      type: 'smartphone',
-      health: 30,
-      eolPrediction: '1 month',
-      ecoCoins: 100,
-      status: 'critical',
-      performanceScore: 50,
-    });
+    const user = await User.create({ name: 'Notification dummy', email: 'notification@example.test', password: dummyPassword });
+    const other = await User.create({ name: 'Other dummy', email: 'notification-other@example.test', password: dummyPassword });
+    cookie = await sessionCookie(String(user._id)); otherId = String(other._id);
+    const device = await Device.create({ userId: user._id, name: 'Dummy phone', type: 'smartphone', health: 30, eolPrediction: '1 month', ecoCoins: 100, performanceScore: 50 });
+    const notification = await Notification.create({ userId: user._id, deviceId: device._id, deviceName: device.name, message: 'Dummy message' });
+    notificationId = String(notification._id);
   });
-
-  afterAll(async () => {
-    if (testUser) {
-      await Notification.deleteMany({ userId: testUser._id });
-      await Device.deleteMany({ userId: testUser._id });
-      await User.findByIdAndDelete(testUser._id);
-    }
-    await disconnectDB();
+  afterAll(async () => { await disconnectDB(); });
+  it('requires authentication and rejects owner substitution', async () => {
+    expect((await GET(request('/api/notifications'))).status).toBe(401);
+    expect((await GET(request(`/api/notifications?userId=${otherId}`, cookie))).status).toBe(403);
+    const json = await (await GET(request('/api/notifications', cookie))).json();
+    expect(json.data.map((row: { _id: string }) => row._id)).toEqual([notificationId]);
   });
-
-  it('creates a new notification', async () => {
-    const req = new NextRequest('http://localhost:3000/api/notifications', {
-      method: 'POST',
-      body: JSON.stringify({
-        userId: testUser._id.toString(),
-        deviceId: testDevice._id.toString(),
-        deviceName: testDevice.name,
-        message: 'Device needs urgent recycling',
-        type: 'critical',
-        ecoCoins: 100,
-        isRead: false,
-      }),
-    });
-
-    const res = await POST(req);
-    expect(res.status).toBe(201);
-    const json = await res.json();
-    expect(json.success).toBe(true);
-    testNotificationId = json.data._id;
+  it('marks only owned notification read with explicit Origin', async () => {
+    const body = { id: notificationId, isRead: true };
+    expect((await PUT(request('/api/notifications', cookie, 'PUT', body, null))).status).toBe(403);
+    expect((await PUT(request('/api/notifications', cookie, 'PUT', { ...body, userId: otherId }))).status).toBe(400);
+    expect((await PUT(request('/api/notifications', cookie, 'PUT', { id: '507f1f77bcf86cd799439011', isRead: true }))).status).toBe(404);
+    const response = await PUT(request('/api/notifications', cookie, 'PUT', body));
+    expect(response.status).toBe(200); expect((await response.json()).data.isRead).toBe(true);
   });
-
-  it('lists notifications by userId', async () => {
-    const req = new NextRequest(
-      `http://localhost:3000/api/notifications?userId=${testUser._id.toString()}`
-    );
-    const res = await GET(req);
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json.success).toBe(true);
-    expect(json.data.length).toBeGreaterThanOrEqual(1);
-    expect(json.data[0].deviceName).toBe(testDevice.name);
-  });
-
-  it('marks a notification as read', async () => {
-    const req = new NextRequest('http://localhost:3000/api/notifications', {
-      method: 'PUT',
-      body: JSON.stringify({
-        id: testNotificationId,
-        isRead: true,
-      }),
-    });
-
-    const res = await PUT(req);
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json.data.isRead).toBe(true);
-  });
-
-  it('deletes a notification', async () => {
-    const req = new NextRequest(
-      `http://localhost:3000/api/notifications?id=${testNotificationId}`,
-      { method: 'DELETE' }
-    );
-    const res = await DELETE(req);
-    expect(res.status).toBe(200);
-
-    const check = await Notification.findById(testNotificationId);
-    expect(check).toBeNull();
+  it('does not allow fabricated or deleted system notifications', async () => {
+    expect((await POST(request('/api/notifications', cookie, 'POST', {}))).status).toBe(405);
+    expect((await DELETE(request(`/api/notifications?id=${notificationId}`, cookie, 'DELETE'))).status).toBe(405);
+    expect(await Notification.exists({ _id: notificationId })).not.toBeNull();
   });
 });

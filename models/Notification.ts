@@ -1,7 +1,6 @@
-import mongoose, { Schema, model, models, Document } from 'mongoose';
+import mongoose, { Schema, model, models, Document, type Model } from 'mongoose';
 
 export interface INotification extends Document {
-  _id: string;
   userId: mongoose.Types.ObjectId;
   deviceId: mongoose.Types.ObjectId;
   deviceName: string;
@@ -61,6 +60,6 @@ const NotificationSchema = new Schema<INotification>(
 NotificationSchema.index({ userId: 1, isRead: 1 });
 NotificationSchema.index({ timestamp: -1 });
 
-const Notification = models.Notification || model<INotification>('Notification', NotificationSchema);
+const Notification = (models.Notification as Model<INotification> | undefined) || model<INotification>('Notification', NotificationSchema);
 
 export default Notification;

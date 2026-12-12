@@ -1,100 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server';
-import connectDB from '@/lib/mongodb';
 import User from '@/models/User';
-
-// GET /api/users - Get all users or a specific user by email
+import { publicUser, requireUser } from '@/lib/auth';
+import { ApiError, apiError, assertSameOrigin, parseBody, text, onlyFields } from '@/lib/http';
 export async function GET(request: NextRequest) {
   try {
-    await connectDB();
-
-    const searchParams = request.nextUrl.searchParams;
-    const email = searchParams.get('email');
-    const id = searchParams.get('id');
-
-    if (id) {
-      const user = await User.findById(id);
-      if (!user) {
-        return NextResponse.json({ error: 'User not found' }, { status: 404 });
-      }
-      return NextResponse.json({ success: true, data: user });
-    }
-
-    if (email) {
-      const user = await User.findOne({ email });
-      if (!user) {
-        return NextResponse.json({ error: 'User not found' }, { status: 404 });
-      }
-      return NextResponse.json({ success: true, data: user });
-    }
-
-    const users = await User.find({}).sort({ createdAt: -1 });
-    return NextResponse.json({ success: true, data: users });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
+    const user = await requireUser(request);
+    const id = request.nextUrl.searchParams.get('id');
+    const email = request.nextUrl.searchParams.get('email');
+    if ((id && id !== String(user._id)) || (email && email.toLowerCase() !== user.email)) throw new ApiError(403, 'Owner access required');
+    return NextResponse.json({ success: true, data: publicUser(user) });
+  } catch (error) { return apiError(error); }
 }
-
-// POST /api/users - Create a new user
-export async function POST(request: NextRequest) {
-  try {
-    await connectDB();
-
-    const body = await request.json();
-    const user = await User.create(body);
-
-    return NextResponse.json({ success: true, data: user }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
-  }
-}
-
-// PUT /api/users - Update a user
 export async function PUT(request: NextRequest) {
   try {
-    await connectDB();
-
-    const body = await request.json();
-    const { id, ...updateData } = body;
-
-    if (!id) {
-      return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
+    assertSameOrigin(request);
+    const user = await requireUser(request);
+    const body = await parseBody(request);
+    onlyFields(body, ['name', 'avatar']);
+    const update: { name?: string; avatar?: string } = {};
+    if (body.name !== undefined) update.name = text(body.name, 'Name');
+    if (body.avatar !== undefined) {
+      if (typeof body.avatar !== 'string' || body.avatar.length > 2048 || (body.avatar !== '' && !/^https?:\/\//.test(body.avatar))) throw new ApiError(400, 'Invalid avatar URL');
+      update.avatar = body.avatar;
     }
-
-    const user = await User.findByIdAndUpdate(id, updateData, {
-      new: true,
-      runValidators: true,
-    });
-
-    if (!user) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 });
-    }
-
-    return NextResponse.json({ success: true, data: user });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
-  }
+    const updated = await User.findByIdAndUpdate(user._id, { $set: update }, { new: true, runValidators: true })
+      .orFail(() => new ApiError(401, 'Authentication required'));
+    return NextResponse.json({ success: true, data: publicUser(updated) });
+  } catch (error) { return apiError(error); }
 }
-
-// DELETE /api/users - Delete a user
-export async function DELETE(request: NextRequest) {
-  try {
-    await connectDB();
-
-    const searchParams = request.nextUrl.searchParams;
-    const id = searchParams.get('id');
-
-    if (!id) {
-      return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
-    }
-
-    const user = await User.findByIdAndDelete(id);
-
-    if (!user) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 });
-    }
-
-    return NextResponse.json({ success: true, data: {} });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
+async function unsupported(request: NextRequest) {
+  try { assertSameOrigin(request); await requireUser(request); throw new ApiError(405, 'Use registration or profile endpoints; account deletion is unavailable'); }
+  catch (error) { return apiError(error); }
 }
+export { unsupported as POST, unsupported as DELETE };

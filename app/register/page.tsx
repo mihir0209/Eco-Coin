@@ -31,9 +31,9 @@ export default function RegisterPage() {
       return
     }
 
-    if (password.length < 6) {
-      setError("Password must be at least 6 characters")
-      toast.error("Password must be at least 6 characters")
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters")
+      toast.error("Password must be at least 8 characters")
       return
     }
 
@@ -52,16 +52,12 @@ export default function RegisterPage() {
         throw new Error(data.error || "Registration failed")
       }
 
-      toast.success("Account created successfully! Please login.")
-      
-      // Redirect to login page
-      setTimeout(() => {
-        router.push("/login")
-      }, 1500)
-      
-    } catch (error: any) {
-      setError(error.message)
-      toast.error(error.message)
+      toast.success("Account created successfully!")
+      router.push("/")
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Registration failed';
+      setError(message)
+      toast.error(message)
     } finally {
       setLoading(false)
     }
@@ -114,7 +110,7 @@ export default function RegisterPage() {
                 <Input
                   id="email"
                   type="email"
-                  placeholder="mihir.patil22@pccoepune.org"
+                  placeholder="you@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
@@ -127,12 +123,12 @@ export default function RegisterPage() {
                 <Input
                   id="password"
                   type="password"
-                  placeholder="At least 6 characters"
+                  placeholder="At least 8 characters"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
                   disabled={loading}
-                  minLength={6}
+                  minLength={8}
                 />
               </div>
 
@@ -146,7 +142,7 @@ export default function RegisterPage() {
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   required
                   disabled={loading}
-                  minLength={6}
+                  minLength={8}
                 />
               </div>
 

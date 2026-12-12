@@ -1,211 +1,76 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import connectDB, { disconnectDB } from '@/lib/mongodb';
 import { GET, POST, PUT, DELETE } from '@/app/api/devices/route';
-import { POST as registerHandler } from '@/app/api/devices/register/route';
-import { POST as recycleHandler } from '@/app/api/devices/recycle/route';
-import { NextRequest } from 'next/server';
+import { POST as register } from '@/app/api/devices/register/route';
+import { POST as recycle } from '@/app/api/devices/recycle/route';
+import { POST as rotate } from '@/app/api/devices/credentials/route';
 import User from '@/models/User';
 import Device from '@/models/Device';
 import DeviceCode from '@/models/DeviceCode';
 import Transaction from '@/models/Transaction';
-
-describe('Devices API Suite', () => {
-  let testUser: any;
-
+import { request, sessionCookie, dummyPassword } from './helpers';
+describe('Device owner and settlement APIs', () => {
+  let cookie: string, id: string, deviceId: string, otherDeviceId: string;
   beforeAll(async () => {
     await connectDB();
-    testUser = await User.create({
-      name: 'Device Test User',
-      email: `devicetest_${Date.now()}@example.com`,
-      password: 'password123',
-      totalEcoCoins: 500,
-      devicesOwned: 0,
-      devicesRecycled: 0,
-      co2Saved: 0,
-    });
+    const user = await User.create({ name: 'Device dummy', email: 'device@example.test', password: dummyPassword });
+    const other = await User.create({ name: 'Other device dummy', email: 'device-other@example.test', password: dummyPassword });
+    id = String(user._id); cookie = await sessionCookie(id);
+    const fixture = { name: 'Fixture phone', type: 'smartphone', health: 50, performanceScore: 50, eolPrediction: '1 month', ecoCoins: 50 };
+    const device = await Device.create({ ...fixture, userId: id, secretKey: 'a'.repeat(64), keyProtocolVersion: 0 });
+    deviceId = String(device._id);
+    otherDeviceId = String((await Device.create({ ...fixture, userId: other._id }))._id);
   });
-
-  afterAll(async () => {
-    if (testUser) {
-      await Device.deleteMany({ userId: testUser._id });
-      await Transaction.deleteMany({ userId: testUser._id });
-      await User.findByIdAndDelete(testUser._id);
+  afterAll(async () => { await disconnectDB(); });
+  it('never discloses credentials and cannot read or rename another owner device', async () => {
+    expect((await GET(request(`/api/devices?id=${otherDeviceId}`, cookie))).status).toBe(404);
+    expect((await PUT(request('/api/devices', cookie, 'PUT', { id: otherDeviceId, name: 'Stolen' }))).status).toBe(404);
+    const result = await (await GET(request('/api/devices', cookie))).json();
+    expect(result.data.map((device: { _id: string }) => device._id)).toEqual([deviceId]);
+    expect(result.data[0].secretKey).toBeUndefined();
+    const renamed = await PUT(request('/api/devices', cookie, 'PUT', { id: deviceId, name: 'Renamed' }));
+    expect((await renamed.json()).data.name).toBe('Renamed');
+  });
+  it('rejects direct CRUD and protected device updates', async () => {
+    expect((await POST(request('/api/devices', cookie, 'POST', {}))).status).toBe(405);
+    expect((await DELETE(request(`/api/devices?id=${deviceId}`, cookie, 'DELETE'))).status).toBe(405);
+    for (const field of ['userId', 'health', 'ecoCoins', 'isRecycled', 'secretKey', 'keyProtocolVersion', 'credentialRotatedAt']) {
+      expect((await PUT(request('/api/devices', cookie, 'PUT', { id: deviceId, [field]: 999 }))).status).toBe(400);
     }
-    await disconnectDB();
   });
-
-  it('creates a new device and increments user devicesOwned count', async () => {
-    const req = new NextRequest('http://localhost:3000/api/devices', {
-      method: 'POST',
-      body: JSON.stringify({
-        userId: testUser._id.toString(),
-        name: 'Test iPad Air',
-        type: 'tablet',
-        health: 95,
-        eolPrediction: '24 months',
-        ecoCoins: 200,
-        status: 'good',
-        performanceScore: 92,
-      }),
-    });
-
-    const res = await POST(req);
-    expect(res.status).toBe(201);
-    const json = await res.json();
-    expect(json.success).toBe(true);
-    expect(json.data.name).toBe('Test iPad Air');
-
-    const updatedUser = await User.findById(testUser._id);
-    expect(updatedUser?.devicesOwned).toBe(1);
+  it('requires password reauthentication, owner scope and Origin for rotation', async () => {
+    expect((await rotate(request('/api/devices/credentials', cookie, 'POST', { deviceId, password: dummyPassword }, null))).status).toBe(403);
+    expect((await rotate(request('/api/devices/credentials', cookie, 'POST', { deviceId, password: 'wrong-password' }))).status).toBe(401);
+    expect((await rotate(request('/api/devices/credentials', cookie, 'POST', { deviceId: otherDeviceId, password: dummyPassword }))).status).toBe(404);
+    const response = await rotate(request('/api/devices/credentials', cookie, 'POST', { deviceId, password: dummyPassword }));
+    expect(response.status).toBe(200);
+    const first = (await response.json()).data;
+    expect(first.protocolVersion).toBe(1); expect(first.secretKey).not.toBe('a'.repeat(64));
+    const saved = await Device.findById(deviceId).select('+secretKey +keyProtocolVersion +credentialRotatedAt').orFail();
+    expect(saved.secretKey).toBe(first.secretKey); expect(saved.keyProtocolVersion).toBe(1); expect(saved.credentialRotatedAt).toBeInstanceOf(Date);
+    const second = (await (await rotate(request('/api/devices/credentials', cookie, 'POST', { deviceId, password: dummyPassword }))).json()).data;
+    expect(second.secretKey).not.toBe(first.secretKey);
+    expect((await Device.findById(deviceId).select('+secretKey').orFail()).secretKey).toBe(second.secretKey);
+    expect((await (await GET(request(`/api/devices?id=${deviceId}`, cookie))).json()).data.secretKey).toBeUndefined();
   });
-
-  it('retrieves devices filtered by userId', async () => {
-    const req = new NextRequest(
-      `http://localhost:3000/api/devices?userId=${testUser._id.toString()}&isRecycled=false`
-    );
-    const res = await GET(req);
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json.success).toBe(true);
-    expect(Array.isArray(json.data)).toBe(true);
-    expect(json.data.length).toBeGreaterThanOrEqual(1);
+  it('registers manufacturer codes once using session owner and atomic settlement', async () => {
+    await DeviceCode.create({ code: 'DUMMY001-0100', deviceType: 'smartphone', brand: 'Dummy', deviceModel: 'Phone', ecoCoinsValue: 100 });
+    expect((await register(request('/api/devices/register', cookie, 'POST', { code: 'DUMMY001-0100', userId: id }))).status).toBe(400);
+    const result = await register(request('/api/devices/register', cookie, 'POST', { code: 'DUMMY001-0100' }));
+    expect(result.status).toBe(200);
+    const json = await result.json(); expect(json.data.coinsAwarded).toBe(100); expect(json.data.device.secretKey).toBeUndefined();
+    expect((await User.findById(id).orFail()).totalEcoCoins).toBe(100);
+    expect(await Transaction.countDocuments({ userId: id, type: 'earn' })).toBe(1);
+    expect((await register(request('/api/devices/register', cookie, 'POST', { code: 'DUMMY001-0100' }))).status).toBeGreaterThanOrEqual(400);
+    expect((await User.findById(id).orFail()).totalEcoCoins).toBe(100);
   });
-
-  it('updates an existing device', async () => {
-    const device = await Device.findOne({ userId: testUser._id });
-    expect(device).not.toBeNull();
-
-    const req = new NextRequest('http://localhost:3000/api/devices', {
-      method: 'PUT',
-      body: JSON.stringify({
-        id: device!._id.toString(),
-        health: 80,
-        status: 'warning',
-      }),
-    });
-
-    const res = await PUT(req);
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json.data.health).toBe(80);
-    expect(json.data.status).toBe('warning');
-  });
-
-  it('registers a device using a valid manufacturer code', async () => {
-    const testCodeStr = `TEST${Date.now().toString().slice(-4)}-1500`;
-    await DeviceCode.create({
-      code: testCodeStr,
-      deviceType: 'smartphone',
-      brand: 'Google',
-      deviceModel: 'Pixel 8',
-      ecoCoinsValue: 1500,
-      specifications: { storage: '128GB' },
-      isRegistered: false,
-    });
-
-    const req = new NextRequest('http://localhost:3000/api/devices/register', {
-      method: 'POST',
-      body: JSON.stringify({
-        code: testCodeStr,
-        userId: testUser._id.toString(),
-      }),
-    });
-
-    const initialCoins = (await User.findById(testUser._id))!.totalEcoCoins;
-    const res = await registerHandler(req);
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json.success).toBe(true);
-
-    // Verify user balance incremented
-    const updatedUser = await User.findById(testUser._id);
-    expect(updatedUser?.totalEcoCoins).toBe(initialCoins + 1500);
-
-    // Verify code marked registered
-    const codeDoc = await DeviceCode.findOne({ code: testCodeStr });
-    expect(codeDoc?.isRegistered).toBe(true);
-
-    // Verify duplicate registration attempt fails
-    const dupReq = new NextRequest('http://localhost:3000/api/devices/register', {
-      method: 'POST',
-      body: JSON.stringify({
-        code: testCodeStr,
-        userId: testUser._id.toString(),
-      }),
-    });
-    const dupRes = await registerHandler(dupReq);
-    expect(dupRes.status).toBe(400);
-
-    // Cleanup code
-    await DeviceCode.deleteOne({ code: testCodeStr });
-  });
-
-  it('recycles a device and updates rewards & environmental stats', async () => {
-    const device = await Device.findOne({
-      userId: testUser._id,
-      isRecycled: false,
-    });
-    expect(device).not.toBeNull();
-
-    const userBefore = await User.findById(testUser._id);
-    const initialCoins = userBefore!.totalEcoCoins;
-    const initialRecycled = userBefore!.devicesRecycled;
-    const initialCO2 = userBefore!.co2Saved;
-
-    const req = new NextRequest('http://localhost:3000/api/devices/recycle', {
-      method: 'POST',
-      body: JSON.stringify({
-        deviceId: device!._id.toString(),
-        userId: testUser._id.toString(),
-      }),
-    });
-
-    const res = await recycleHandler(req);
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json.success).toBe(true);
-    expect(json.data.coinsAwarded).toBe(device!.ecoCoins);
-
-    const userAfter = await User.findById(testUser._id);
-    expect(userAfter?.totalEcoCoins).toBe(initialCoins + device!.ecoCoins);
-    expect(userAfter?.devicesRecycled).toBe(initialRecycled + 1);
-    expect(userAfter?.co2Saved).toBe(initialCO2 + 0.5);
-
-    // Prevents double recycling
-    const retryReq = new NextRequest('http://localhost:3000/api/devices/recycle', {
-      method: 'POST',
-      body: JSON.stringify({
-        deviceId: device!._id.toString(),
-        userId: testUser._id.toString(),
-      }),
-    });
-    const retryRes = await recycleHandler(retryReq);
-    expect(retryRes.status).toBe(400);
-  });
-
-  it('deletes a device and decrements user devicesOwned count', async () => {
-    const newDevice = await Device.create({
-      userId: testUser._id,
-      name: 'Temp Device To Delete',
-      type: 'monitor',
-      health: 50,
-      eolPrediction: '6 months',
-      ecoCoins: 50,
-      status: 'warning',
-      performanceScore: 60,
-    });
-    await User.findByIdAndUpdate(testUser._id, { $inc: { devicesOwned: 1 } });
-
-    const countBefore = (await User.findById(testUser._id))!.devicesOwned;
-
-    const req = new NextRequest(
-      `http://localhost:3000/api/devices?id=${newDevice._id.toString()}`,
-      { method: 'DELETE' }
-    );
-    const res = await DELETE(req);
-    expect(res.status).toBe(200);
-
-    const countAfter = (await User.findById(testUser._id))!.devicesOwned;
-    expect(countAfter).toBe(countBefore - 1);
+  it('recycles only owner devices exactly once', async () => {
+    expect((await recycle(request('/api/devices/recycle', cookie, 'POST', { deviceId: otherDeviceId }))).status).toBeGreaterThanOrEqual(400);
+    const before = await User.findById(id).orFail();
+    const response = await recycle(request('/api/devices/recycle', cookie, 'POST', { deviceId }));
+    expect(response.status).toBe(200); expect((await response.json()).data.device.secretKey).toBeUndefined();
+    const after = await User.findById(id).orFail(); expect(after.totalEcoCoins).toBe(before.totalEcoCoins + 50); expect(after.devicesRecycled).toBe(before.devicesRecycled + 1);
+    expect((await recycle(request('/api/devices/recycle', cookie, 'POST', { deviceId }))).status).toBeGreaterThanOrEqual(400);
+    expect((await User.findById(id).orFail()).totalEcoCoins).toBe(after.totalEcoCoins);
   });
 });

@@ -1,95 +1,31 @@
 import { NextRequest, NextResponse } from 'next/server';
-import connectDB from '@/lib/mongodb';
 import Notification from '@/models/Notification';
-
-// GET /api/notifications - Get notifications by userId
+import { requireUser, assertOwnerQuery } from '@/lib/auth';
+import { ApiError, apiError, assertSameOrigin, objectId, parseBody, onlyFields } from '@/lib/http';
 export async function GET(request: NextRequest) {
   try {
-    await connectDB();
-
-    const searchParams = request.nextUrl.searchParams;
-    const userId = searchParams.get('userId');
-    const isRead = searchParams.get('isRead');
-
-    if (!userId) {
-      return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
-    }
-
-    let query: any = { userId };
-    if (isRead !== null) query.isRead = isRead === 'true';
-
-    const notifications = await Notification.find(query)
-      .sort({ timestamp: -1 })
-      .limit(50);
-
+    const user = await requireUser(request);
+    assertOwnerQuery(request, user);
+    const isRead = request.nextUrl.searchParams.get('isRead');
+    const query = { userId: user._id, ...(isRead === null ? {} : { isRead: isRead === 'true' }) };
+    const notifications = await Notification.find(query).sort({ timestamp: -1 }).limit(50);
     return NextResponse.json({ success: true, data: notifications });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
+  } catch (error) { return apiError(error); }
 }
-
-// POST /api/notifications - Create a new notification
-export async function POST(request: NextRequest) {
-  try {
-    await connectDB();
-
-    const body = await request.json();
-    const notification = await Notification.create(body);
-
-    return NextResponse.json({ success: true, data: notification }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
-  }
-}
-
-// PUT /api/notifications - Update notification (mark as read)
 export async function PUT(request: NextRequest) {
   try {
-    await connectDB();
-
-    const body = await request.json();
-    const { id, isRead } = body;
-
-    if (!id) {
-      return NextResponse.json({ error: 'Notification ID is required' }, { status: 400 });
-    }
-
-    const notification = await Notification.findByIdAndUpdate(
-      id,
-      { isRead },
-      { new: true }
-    );
-
-    if (!notification) {
-      return NextResponse.json({ error: 'Notification not found' }, { status: 404 });
-    }
-
+    assertSameOrigin(request);
+    const user = await requireUser(request);
+    const body = await parseBody(request);
+    onlyFields(body, ['id', 'isRead']);
+    if (body.isRead !== true) throw new ApiError(400, 'isRead must be true');
+    const notification = await Notification.findOneAndUpdate({ _id: objectId(body.id), userId: user._id }, { $set: { isRead: true } }, { new: true });
+    if (!notification) throw new ApiError(404, 'Notification not found');
     return NextResponse.json({ success: true, data: notification });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
-  }
+  } catch (error) { return apiError(error); }
 }
-
-// DELETE /api/notifications - Delete a notification
-export async function DELETE(request: NextRequest) {
-  try {
-    await connectDB();
-
-    const searchParams = request.nextUrl.searchParams;
-    const id = searchParams.get('id');
-
-    if (!id) {
-      return NextResponse.json({ error: 'Notification ID is required' }, { status: 400 });
-    }
-
-    const notification = await Notification.findByIdAndDelete(id);
-
-    if (!notification) {
-      return NextResponse.json({ error: 'Notification not found' }, { status: 404 });
-    }
-
-    return NextResponse.json({ success: true, data: {} });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
+async function unsupported(request: NextRequest) {
+  try { assertSameOrigin(request); await requireUser(request); throw new ApiError(405, 'Notifications are system-generated and retained'); }
+  catch (error) { return apiError(error); }
 }
+export { unsupported as POST, unsupported as DELETE };

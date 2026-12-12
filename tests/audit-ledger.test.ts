@@ -1,159 +1,87 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import connectDB, { disconnectDB } from '@/lib/mongodb';
-import {
-  verifyTimestamp,
-  computeBlockHash,
-  recordAuditEntry,
-  isNonceReplayed,
-  verifyLedgerIntegrity,
-  GENESIS_HASH,
-} from '@/lib/audit_ledger';
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import crypto from 'crypto';
+import mongoose from 'mongoose';
+import { disconnectDB } from '@/lib/mongodb';
+import { verifyTimestamp, computeBlockHash, recordAuditEntry, verifyLedgerIntegrity,
+  prepareAuditLedger, isNonceReplayed, GENESIS_HASH } from '@/lib/audit_ledger';
 import AuditLedger from '@/models/AuditLedger';
+import AuditHead from '@/models/AuditHead';
+import { initializeSettlementFixtures, clearSettlementFixtures } from './device-settlement-fixtures';
 
-describe('Anti-Replay Nonce Ledger & Hash Chain Suite (lib/audit_ledger.ts)', () => {
-  beforeAll(async () => {
-    await connectDB();
-    // Clean test ledger
-    await AuditLedger.deleteMany({});
+function entry(nonce: string = crypto.randomUUID()) {
+  return { deviceId: 'legacy-device', nonce, timestamp: Date.now(), eventType: 'telemetry', payload: { health: 80 }, signature: 'preserved-signature' };
+}
+
+describe('Preserved hash chain and transactional global audit head', () => {
+  beforeAll(initializeSettlementFixtures);
+  beforeEach(clearSettlementFixtures);
+  afterAll(async () => { await clearSettlementFixtures(); await disconnectDB(); });
+
+  it('accepts only millisecond numeric timestamps within ±300 seconds', () => {
+    const now = Date.now();
+    expect(verifyTimestamp(now - 299000).valid).toBe(true);
+    expect(verifyTimestamp(now + 299000).valid).toBe(true);
+    for (const invalid of [now - 301000, now + 301000, Math.floor(now / 1000), String(now), new Date(now), NaN, Infinity]) {
+      expect(verifyTimestamp(invalid).valid).toBe(false);
+    }
   });
 
-  afterAll(async () => {
-    await AuditLedger.deleteMany({});
-    await disconnectDB();
+  it('retains exact historical hash semantics including primitives, nulls and numeric-second hashes', () => {
+    const input = { sequence: 1, previousHash: GENESIS_HASH, deviceId: 'old-device', nonce: 'old-nonce',
+      timestamp: 1700000000, eventType: 'legacy', payload: null, signature: 'old-signature' };
+    const historical = `1|${GENESIS_HASH}|old-device|old-nonce|2023-11-14T22:13:20.000Z|legacy||old-signature`;
+    expect(computeBlockHash(input)).toBe(crypto.createHash('sha256').update(historical).digest('hex'));
+    expect(computeBlockHash({ ...input, payload: 'raw' })).toBe(crypto.createHash('sha256')
+      .update(historical.replace('|legacy||', '|legacy|raw|')).digest('hex'));
   });
 
-  describe('Timestamp Window Verification (±300s)', () => {
-    it('accepts timestamps within ±300s window', () => {
-      const now = Date.now();
-      expect(verifyTimestamp(now).valid).toBe(true);
-      expect(verifyTimestamp(now - 100 * 1000).valid).toBe(true); // 100s ago
-      expect(verifyTimestamp(now + 150 * 1000).valid).toBe(true); // 150s in future
-      expect(verifyTimestamp(Math.floor(now / 1000)).valid).toBe(true); // in seconds
-      expect(verifyTimestamp(new Date(now)).valid).toBe(true);
-    });
-
-    it('rejects timestamps older than 300s (past drift)', () => {
-      const pastTime = Date.now() - 305 * 1000; // 305 seconds ago
-      const result = verifyTimestamp(pastTime);
-      expect(result.valid).toBe(false);
-      expect(result.driftSeconds).toBeGreaterThan(300);
-      expect(result.error).toMatch(/exceeds acceptable window of ±300s/i);
-    });
-
-    it('rejects timestamps further than 300s into future (future drift)', () => {
-      const futureTime = Date.now() + 400 * 1000; // 400s into future
-      const result = verifyTimestamp(futureTime);
-      expect(result.valid).toBe(false);
-      expect(result.error).toMatch(/exceeds acceptable window/i);
-    });
-
-    it('rejects invalid or malformed timestamp values', () => {
-      expect(verifyTimestamp('not-a-date').valid).toBe(false);
-      expect(verifyTimestamp(NaN).valid).toBe(false);
-    });
+  it('initializes from the preserved tail and appends without rewriting legacy rows', async () => {
+    const old = entry('historical_nonce_0001');
+    const timestamp = new Date(1700000000000);
+    const hash = computeBlockHash({ ...old, timestamp, sequence: 1, previousHash: GENESIS_HASH });
+    const legacy = await AuditLedger.create({ ...old, timestamp, sequence: 1, previousHash: GENESIS_HASH, hash });
+    const before = legacy.toObject();
+    await prepareAuditLedger();
+    expect(await AuditHead.findById('global')).toMatchObject({ sequence: 1, hash });
+    const next = await recordAuditEntry(entry());
+    expect(next.entry).toMatchObject({ sequence: 2, previousHash: hash });
+    expect((await AuditLedger.findById(legacy._id))?.toObject()).toEqual(before);
+    expect(await verifyLedgerIntegrity()).toMatchObject({ valid: true, verifiedCount: 2 });
   });
 
-  describe('Cryptographic Hash Chain & Nonce Anti-Replay', () => {
-    const testDeviceId = 'dev_test_chain_001';
+  it('serializes independent concurrent writers into one contiguous global chain', async () => {
+    const results = await Promise.all(Array.from({ length: 4 }, () => recordAuditEntry(entry())));
+    expect(results.every((result) => result.success)).toBe(true);
+    const entries = await AuditLedger.find().sort({ sequence: 1 });
+    expect(entries.map((record) => record.sequence)).toEqual([1, 2, 3, 4]);
+    expect(await verifyLedgerIntegrity()).toMatchObject({ valid: true, verifiedCount: 4 });
+  });
 
-    it('records the first entry linked to the GENESIS_HASH with sequence 1', async () => {
-      const nonce1 = `nonce_entry_1_${Date.now()}`;
-      const res = await recordAuditEntry({
-        deviceId: testDeviceId,
-        nonce: nonce1,
-        timestamp: Date.now(),
-        eventType: 'telemetry',
-        payload: { battery: 92 },
-        signature: 'mock_sig_1',
-      });
+  it('aborts head advancement and appended entries when the enclosing transaction fails', async () => {
+    await prepareAuditLedger();
+    await expect(mongoose.connection.transaction(async (session) => {
+      await recordAuditEntry(entry(), session);
+      throw new Error('Deliberate rollback');
+    })).rejects.toThrow('Deliberate rollback');
+    expect(await AuditLedger.countDocuments()).toBe(0);
+    expect(await AuditHead.findById('global')).toMatchObject({ sequence: 0, hash: GENESIS_HASH });
+  });
 
-      expect(res.success).toBe(true);
-      expect(res.status).toBe(201);
-      expect(res.entry).toBeDefined();
-      expect(res.entry?.sequence).toBe(1);
-      expect(res.entry?.previousHash).toBe(GENESIS_HASH);
-      expect(res.entry?.hash).toHaveLength(64);
-    });
+  it('rejects global nonce replays and never appends stale timestamps', async () => {
+    const original = entry();
+    expect((await recordAuditEntry(original)).success).toBe(true);
+    expect(await isNonceReplayed(original.nonce)).toBe(true);
+    expect(await recordAuditEntry({ ...original, deviceId: 'different-device' })).toMatchObject({ success: false, status: 409, replayed: true });
+    expect(await recordAuditEntry({ ...entry(), timestamp: Date.now() - 400000 })).toMatchObject({ success: false, status: 400 });
+    expect(await AuditLedger.countDocuments()).toBe(1);
+  });
 
-    it('records a subsequent entry linked to the previous block hash', async () => {
-      const firstEntry = await AuditLedger.findOne({ sequence: 1 });
-      expect(firstEntry).not.toBeNull();
-
-      const nonce2 = `nonce_entry_2_${Date.now()}`;
-      const res = await recordAuditEntry({
-        deviceId: testDeviceId,
-        nonce: nonce2,
-        timestamp: Date.now(),
-        eventType: 'health_check',
-        payload: { health: 88 },
-        signature: 'mock_sig_2',
-      });
-
-      expect(res.success).toBe(true);
-      expect(res.entry?.sequence).toBe(2);
-      expect(res.entry?.previousHash).toBe(firstEntry?.hash);
-    });
-
-    it('rejects replayed nonces with 409 status', async () => {
-      const existingEntry = await AuditLedger.findOne({ sequence: 1 });
-      const duplicateNonce = existingEntry!.nonce;
-
-      expect(await isNonceReplayed(duplicateNonce)).toBe(true);
-
-      const res = await recordAuditEntry({
-        deviceId: testDeviceId,
-        nonce: duplicateNonce,
-        timestamp: Date.now(),
-        eventType: 'telemetry',
-        payload: { test: 'replay' },
-        signature: 'mock_sig_replay',
-      });
-
-      expect(res.success).toBe(false);
-      expect(res.status).toBe(409);
-      expect(res.replayed).toBe(true);
-      expect(res.error).toMatch(/replay detected/i);
-    });
-
-    it('rejects audit recording if timestamp is outside window when enforceWindow is true', async () => {
-      const staleTimestamp = Date.now() - 400 * 1000;
-      const res = await recordAuditEntry({
-        deviceId: testDeviceId,
-        nonce: `stale_nonce_${Date.now()}`,
-        timestamp: staleTimestamp,
-        eventType: 'telemetry',
-        payload: { temp: 40 },
-        signature: 'mock_sig',
-        enforceWindow: true,
-      });
-
-      expect(res.success).toBe(false);
-      expect(res.status).toBe(400);
-      expect(res.error).toMatch(/exceeds acceptable window/i);
-    });
-
-    it('verifies the cryptographic integrity of an untampered hash chain', async () => {
-      const integrity = await verifyLedgerIntegrity();
-      expect(integrity.valid).toBe(true);
-      expect(integrity.verifiedCount).toBe(2);
-    });
-
-    it('detects tampering if a block hash is altered in the database', async () => {
-      // Intentionally tamper with block 2
-      const block2 = await AuditLedger.findOne({ sequence: 2 });
-      expect(block2).not.toBeNull();
-
-      const originalHash = block2!.hash;
-      await AuditLedger.updateOne({ sequence: 2 }, { $set: { hash: 'f'.repeat(64) } });
-
-      const tamperedCheck = await verifyLedgerIntegrity();
-      expect(tamperedCheck.valid).toBe(false);
-      expect(tamperedCheck.error).toMatch(/hash tampered/i);
-
-      // Restore original hash
-      await AuditLedger.updateOne({ sequence: 2 }, { $set: { hash: originalHash } });
-      const restoredCheck = await verifyLedgerIntegrity();
-      expect(restoredCheck.valid).toBe(true);
-    });
+  it('detects payload tampering and a head that no longer matches the chain', async () => {
+    const recorded = await recordAuditEntry(entry());
+    await AuditLedger.updateOne({ _id: recorded.entry?._id }, { $set: { payload: { health: 1 } } });
+    expect(await verifyLedgerIntegrity()).toMatchObject({ valid: false, brokenSequence: 1, error: 'Hash tampered' });
+    await AuditLedger.updateOne({ _id: recorded.entry?._id }, { $set: { payload: { health: 80 } } });
+    await AuditHead.updateOne({ _id: 'global' }, { $set: { hash: 'f'.repeat(64) } });
+    expect(await verifyLedgerIntegrity()).toMatchObject({ valid: false, error: 'Audit head does not match preserved ledger tail' });
   });
 });

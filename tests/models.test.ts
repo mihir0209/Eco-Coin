@@ -73,7 +73,7 @@ describe('Mongoose Models Suite', () => {
         Device.create({
           userId: testUserId,
           name: 'Microwave',
-          type: 'kitchen_appliance' as any,
+          type: 'kitchen_appliance',
           health: 50,
           eolPrediction: '1 year',
           ecoCoins: 100,

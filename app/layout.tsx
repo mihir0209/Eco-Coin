@@ -19,9 +19,8 @@ const sourceSans = Source_Sans_3({
 })
 
 export const metadata: Metadata = {
-  title: "Eco-Coin | AI-Driven E-Waste Management",
-  description: "Blockchain rewards from AI-driven e-waste flagging. Turn your old electronics into Eco-Coins.",
-  generator: "v0.app",
+  title: "Eco-Coin | Device Recycling Rewards",
+  description: "Register devices, review reported health, record recycling and redeem Eco-Coins.",
 }
 
 export default function RootLayout({

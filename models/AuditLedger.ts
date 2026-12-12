@@ -1,13 +1,12 @@
-import mongoose, { Schema, model, models, Document } from 'mongoose';
+import { Schema, model, models, Document, type Model } from 'mongoose';
 
 export interface IAuditLedger extends Document {
-  _id: string;
   sequence: number;
   deviceId: string;
   nonce: string;
   timestamp: Date;
   eventType: string;
-  payload: any;
+  payload: unknown;
   signature: string;
   previousHash: string;
   hash: string;
@@ -60,6 +59,8 @@ const AuditLedgerSchema = new Schema<IAuditLedger>(
   },
   {
     timestamps: true,
+    // Empty signed payloads must survive persistence exactly as hashed.
+    minimize: false,
   }
 );
 
@@ -67,6 +68,6 @@ const AuditLedgerSchema = new Schema<IAuditLedger>(
 AuditLedgerSchema.index({ deviceId: 1, timestamp: -1 });
 
 const AuditLedger =
-  models.AuditLedger || model<IAuditLedger>('AuditLedger', AuditLedgerSchema);
+  (models.AuditLedger as Model<IAuditLedger> | undefined) || model<IAuditLedger>('AuditLedger', AuditLedgerSchema);
 
 export default AuditLedger;

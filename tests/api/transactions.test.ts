@@ -1,67 +1,29 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import connectDB, { disconnectDB } from '@/lib/mongodb';
 import { GET, POST } from '@/app/api/transactions/route';
-import { NextRequest } from 'next/server';
 import User from '@/models/User';
 import Transaction from '@/models/Transaction';
-
-describe('Transactions API Suite', () => {
-  let testUser: any;
-
+import { request, sessionCookie, dummyPassword } from './helpers';
+describe('Owner transaction history', () => {
+  let cookie: string, id: string, otherId: string;
   beforeAll(async () => {
     await connectDB();
-    testUser = await User.create({
-      name: 'Transaction Tester',
-      email: `txtest_${Date.now()}@example.com`,
-      password: 'password123',
-    });
+    const user = await User.create({ name: 'Transaction dummy', email: 'transaction@example.test', password: dummyPassword });
+    const other = await User.create({ name: 'Other dummy', email: 'transaction-other@example.test', password: dummyPassword });
+    id = String(user._id); otherId = String(other._id); cookie = await sessionCookie(id);
+    await Transaction.create({ userId: id, type: 'earn', amount: 250, description: 'Dummy settled transaction' });
+    await Transaction.create({ userId: otherId, type: 'earn', amount: 999, description: 'Private other transaction' });
   });
-
-  afterAll(async () => {
-    if (testUser) {
-      await Transaction.deleteMany({ userId: testUser._id });
-      await User.findByIdAndDelete(testUser._id);
-    }
-    await disconnectDB();
+  afterAll(async () => { await disconnectDB(); });
+  it('cannot create financial entries through CRUD', async () => {
+    expect((await POST(request('/api/transactions', cookie, 'POST', { userId: id, amount: 99999, type: 'earn' }))).status).toBe(405);
+    expect(await Transaction.countDocuments({ userId: id })).toBe(1);
   });
-
-  it('creates an earn transaction', async () => {
-    const req = new NextRequest('http://localhost:3000/api/transactions', {
-      method: 'POST',
-      body: JSON.stringify({
-        userId: testUser._id.toString(),
-        type: 'earn',
-        amount: 250,
-        description: 'Recycled old laptop',
-      }),
-    });
-
-    const res = await POST(req);
-    expect(res.status).toBe(201);
-    const json = await res.json();
-    expect(json.success).toBe(true);
-    expect(json.data.amount).toBe(250);
-  });
-
-  it('lists transactions for user with populated refs', async () => {
-    const req = new NextRequest(
-      `http://localhost:3000/api/transactions?userId=${testUser._id.toString()}`
-    );
-    const res = await GET(req);
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json.success).toBe(true);
-    expect(json.data.length).toBeGreaterThanOrEqual(1);
-    expect(json.data[0].type).toBe('earn');
-  });
-
-  it('filters transactions by type', async () => {
-    const req = new NextRequest(
-      `http://localhost:3000/api/transactions?userId=${testUser._id.toString()}&type=redeem`
-    );
-    const res = await GET(req);
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json.data.length).toBe(0);
+  it('lists only session-owner history and filters type', async () => {
+    expect((await GET(request('/api/transactions'))).status).toBe(401);
+    expect((await GET(request(`/api/transactions?userId=${otherId}`, cookie))).status).toBe(403);
+    const json = await (await GET(request('/api/transactions', cookie))).json();
+    expect(json.data.map((row: { amount: number }) => row.amount)).toEqual([250]);
+    expect((await (await GET(request('/api/transactions?type=redeem', cookie))).json()).data).toEqual([]);
   });
 });

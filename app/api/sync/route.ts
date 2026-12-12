@@ -1,364 +1,159 @@
+import crypto from 'crypto';
+import mongoose from 'mongoose';
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
+import { requireUser } from '@/lib/auth';
+import { ApiError, apiError, objectId } from '@/lib/http';
+import { recycleDevice } from '@/lib/settlement';
 import Device from '@/models/Device';
 import User from '@/models/User';
 import Transaction from '@/models/Transaction';
 import Notification from '@/models/Notification';
 import AuditLedger from '@/models/AuditLedger';
-import {
-  verifyDeviceSignature,
-  extractDeviceCredentials,
-} from '@/lib/device_auth';
-import {
-  recordAuditEntry,
-  isNonceReplayed,
-  verifyTimestamp,
-  verifyLedgerIntegrity,
-} from '@/lib/audit_ledger';
+import SyncBatch from '@/models/SyncBatch';
+import { MAX_SYNC_BYTES, parseSyncSubmission, createSyncSigningString, verifySyncSignature, validateSyncFreshness } from '@/lib/device_auth';
+import { prepareAuditLedger, recordAuditEntry, verifyLedgerIntegrity } from '@/lib/audit_ledger';
 
-export interface SyncQueuedEvent {
-  eventId?: string;
-  type: 'telemetry' | 'health_check' | 'recycle' | 'status' | string;
-  payload?: any;
-  timestamp?: number | string | Date;
-  nonce?: string;
-  signature?: string;
+async function readSubmission(request: NextRequest): Promise<unknown> {
+  if (['x-device-id', 'x-device-signature', 'x-device-timestamp', 'x-device-nonce'].some((key) => request.headers.has(key))) {
+    throw new ApiError(400, 'Legacy attestation headers are not accepted');
+  }
+  if (Number(request.headers.get('content-length')) > MAX_SYNC_BYTES) throw new ApiError(413, 'Sync batch is too large');
+  if (!request.body) throw new ApiError(400, 'Sync body is required');
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let bytes = 0;
+  let text = '';
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      bytes += chunk.value.byteLength;
+      if (bytes > MAX_SYNC_BYTES) {
+        await reader.cancel();
+        throw new ApiError(413, 'Sync batch is too large');
+      }
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    text += decoder.decode();
+  } catch (error) {
+    if (error instanceof TypeError) throw new ApiError(400, 'Invalid UTF-8 body');
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { throw new ApiError(400, 'Invalid JSON body'); }
+  // Native JSON parsing silently overwrites duplicate keys. Reject them, including escaped aliases.
+  const stack: ({ keys: Set<string>; expectsKey: boolean } | null)[] = [];
+  for (const match of text.matchAll(/"(?:\\[\s\S]|[^"\\])*"|[{}\[\]:,]/g)) {
+    const token = match[0];
+    if (token === '{' || token === '[') {
+      stack.push(token === '{' ? { keys: new Set(), expectsKey: true } : null);
+      if (stack.length > 8) throw new ApiError(400, 'Sync body is nested too deeply');
+    } else if (token === '}' || token === ']') {
+      stack.pop();
+    } else {
+      const frame = stack[stack.length - 1];
+      if (!frame) continue;
+      if (token === ',') frame.expectsKey = true;
+      else if (token === ':') frame.expectsKey = false;
+      else if (frame.expectsKey) {
+        const key: string = JSON.parse(token);
+        if (frame.keys.has(key)) throw new ApiError(400, 'Duplicate JSON object key');
+        frame.keys.add(key);
+      }
+    }
+  }
+  return parsed;
 }
 
-// POST /api/sync - Batch sync queued offline events idempotently or process signed device submissions
+// Device HMAC authentication deliberately does not depend on a browser cookie or browser Origin.
 export async function POST(request: NextRequest) {
   try {
+    const { envelope, signature } = parseSyncSubmission(await readSubmission(request));
     await connectDB();
-
-    let body: any;
-    try {
-      body = await request.json();
-    } catch {
-      return NextResponse.json(
-        { error: 'Bad Request: Invalid JSON body' },
-        { status: 400 }
-      );
-    }
-
-    const credentials = extractDeviceCredentials(request, body);
-    const deviceId = credentials.deviceId;
-
-    // 1. Authenticate Device credentials
-    if (!deviceId) {
-      return NextResponse.json(
-        { error: 'Unauthorized: Missing required deviceId' },
-        { status: 401 }
-      );
-    }
-
-    const device = await Device.findById(deviceId);
-    if (!device) {
-      return NextResponse.json(
-        { error: `Unauthorized: Unknown device '${deviceId}'` },
-        { status: 401 }
-      );
-    }
-
-    const deviceSecret = device.secretKey;
-    if (!deviceSecret) {
-      return NextResponse.json(
-        { error: 'Unauthorized: Device has no configured secret key' },
-        { status: 401 }
-      );
-    }
-
-    const requestTimestamp = credentials.timestamp;
-    const requestNonce = credentials.nonce;
-    const requestSignature = credentials.signature;
-
-    // If request has no signature and events have no signatures, reject with 401
-    const hasEventSignature = Array.isArray(body?.events) && body.events.some((e: any) => !!e.signature);
-    if (!requestSignature && !hasEventSignature) {
-      return NextResponse.json(
-        { error: 'Unauthorized: Missing device signature on request or events' },
-        { status: 401 }
-      );
-    }
-
-    // 2. Request-level Attestation & Anti-Replay
-    if (requestSignature) {
-      // 2a. Timestamp validation (±300s window)
-      if (requestTimestamp !== undefined && requestTimestamp !== null) {
-        const timeCheck = verifyTimestamp(requestTimestamp, 300);
-        if (!timeCheck.valid) {
-          return NextResponse.json(
-            { error: `Bad Request: ${timeCheck.error}` },
-            { status: 400 }
-          );
+    await Promise.all([prepareAuditLedger(), SyncBatch.init(), Device.init(), User.init(), Transaction.init(), Notification.init()]);
+    const digest = crypto.createHash('sha256').update(createSyncSigningString(envelope)).digest('hex');
+    const result = await mongoose.connection.transaction(async (session) => {
+      const device = await Device.findById(envelope.deviceId)
+        .select('+secretKey +keyProtocolVersion +credentialRotatedAt').session(session);
+      if (!device || device.keyProtocolVersion !== 1 || !(device.credentialRotatedAt instanceof Date) ||
+          !device.secretKey || !/^[0-9a-f]{64}$/.test(device.secretKey)) {
+        throw new ApiError(401, 'Device credentials must be rotated for protocol version 1');
+      }
+      if (!verifySyncSignature(envelope, signature, device.secretKey)) throw new ApiError(401, 'Invalid device signature');
+      const existing = await SyncBatch.findById(envelope.nonce).session(session);
+      if (existing) {
+        if (existing.deviceId !== envelope.deviceId || existing.digest !== digest) {
+          throw new ApiError(409, 'Conflicting replay of a committed batch');
         }
+        return existing.result;
       }
-
-      // 2b. Anti-replay check on request nonce
-      if (requestNonce) {
-        const isReplay = await isNonceReplayed(requestNonce);
-        if (isReplay) {
-          return NextResponse.json(
-            { error: `Replay detected: Nonce '${requestNonce}' has already been processed in the audit ledger` },
-            { status: 409 }
-          );
-        }
+      // Exact committed retries remain valid after their original freshness window expires.
+      validateSyncFreshness(envelope);
+      const nonces = [envelope.nonce, ...envelope.events.map((event) => event.nonce)];
+      if (await AuditLedger.exists({ nonce: { $in: nonces } }).session(session)) {
+        throw new ApiError(409, 'Replay or partial batch overlap detected');
       }
-
-      // 2c. Cryptographic HMAC-SHA256 signature verification
-      const isValid = verifyDeviceSignature({
-        payload: credentials.payload,
-        timestamp: requestTimestamp || '',
-        nonce: requestNonce || '',
-        signature: requestSignature,
-        secretKey: deviceSecret,
-      });
-
-      if (!isValid) {
-        return NextResponse.json(
-          { error: 'Unauthorized: Invalid HMAC-SHA256 signature' },
-          { status: 401 }
-        );
-      }
-    }
-
-    // 3. Extract events list (support batch events array or single event payload)
-    let eventsList: SyncQueuedEvent[] = [];
-    if (Array.isArray(body?.events)) {
-      eventsList = body.events;
-    } else if (
-      body?.payload !== undefined ||
-      body?.type !== undefined ||
-      body?.quantity !== undefined ||
-      body?.health !== undefined
-    ) {
-      eventsList = [
-        {
-          type: body.type || body.eventType || 'telemetry',
-          payload: body.payload !== undefined ? body.payload : { ...body },
-          nonce: requestNonce,
-          signature: requestSignature,
-          timestamp: requestTimestamp,
-        },
-      ];
-    } else {
-      return NextResponse.json(
-        { error: "Bad Request: 'events' array or valid payload is required" },
-        { status: 400 }
-      );
-    }
-
-    // 4. Process Events Idempotently
-    const results: any[] = [];
-    let processedCount = 0;
-    let duplicateCount = 0;
-    const seenNoncesInBatch = new Set<string>();
-
-    for (let i = 0; i < eventsList.length; i++) {
-      const event = eventsList[i];
-      const eventNonce =
-        event.nonce ||
-        (event.eventId ? `evt_${event.eventId}` : `${requestNonce || 'sync'}_item_${i}`);
-
-      // Verify event-level signature if present and distinct from validated request signature
-      if (event.signature && event.signature !== requestSignature) {
-        const isValid = verifyDeviceSignature({
-          payload: event.payload,
-          timestamp: event.timestamp || requestTimestamp || '',
-          nonce: eventNonce,
-          signature: event.signature,
-          secretKey: deviceSecret,
-        });
-
-        if (!isValid) {
-          results.push({
-            eventId: event.eventId || `item_${i}`,
-            nonce: eventNonce,
-            type: event.type,
-            status: 'unauthorized',
-            error: 'Invalid event HMAC-SHA256 signature',
-          });
-          continue;
-        }
-      }
-
-      // Check Anti-Replay: duplicate within current batch OR already in audit ledger
-      const isDuplicate =
-        seenNoncesInBatch.has(eventNonce) ||
-        (await isNonceReplayed(eventNonce));
-
-      if (isDuplicate) {
-        if (eventsList.length === 1 && !Array.isArray(body?.events)) {
-          return NextResponse.json(
-            { error: `Replay detected: Nonce  has already been processed in the audit ledger` },
-            { status: 409 }
-          );
-        }
-        duplicateCount++;
-        results.push({
-          eventId: event.eventId || `item_${i}`,
-          nonce: eventNonce,
-          type: event.type,
-          status: 'already_processed',
-          replayed: true,
-        });
-        continue;
-      }
-
-      seenNoncesInBatch.add(eventNonce);
-
-      // Execute Business Logic Idempotently
-      const payload = event.payload || {};
-
-      if (event.type === 'telemetry' || event.type === 'health_check') {
-        if (typeof payload.health === 'number') {
-          device.health = Math.max(0, Math.min(100, payload.health));
-          if (device.health < 25) {
-            device.status = 'critical';
-          } else if (device.health < 50) {
-            device.status = 'warning';
-          } else {
-            device.status = 'good';
+      if (!(await User.exists({ _id: device.userId }).session(session))) throw new ApiError(401, 'Device owner no longer exists');
+      await recordAuditEntry({ deviceId: envelope.deviceId, nonce: envelope.nonce,
+        timestamp: envelope.timestamp, eventType: 'sync_batch', payload: envelope, signature, enforceWindow: false }, session);
+      const results: { nonce: string; type: string; status: string; sequence: number; hash: string; coinsAwarded?: number }[] = [];
+      for (const event of envelope.events) {
+        let coinsAwarded: number | undefined;
+        if (event.type === 'recycle') {
+          const recycled = await recycleDevice(envelope.deviceId, String(device.userId), session);
+          coinsAwarded = recycled.coinsAwarded;
+        } else {
+          const update: Record<string, number | string | Date> = { lastCheck: new Date(event.timestamp) };
+          for (const [key, value] of Object.entries(event.payload)) update[key] = value;
+          if (typeof event.payload.health === 'number') {
+            update.status = event.payload.health < 25 ? 'critical' : event.payload.health < 50 ? 'warning' : 'good';
           }
-        }
-        if (typeof payload.batteryHealth === 'number') {
-          device.batteryHealth = Math.max(0, Math.min(100, payload.batteryHealth));
-        }
-        if (typeof payload.performanceScore === 'number') {
-          device.performanceScore = Math.max(0, Math.min(100, payload.performanceScore));
-        }
-        device.lastCheck = new Date();
-        await device.save();
-      } else if (event.type === 'recycle') {
-        if (!device.isRecycled) {
-          device.isRecycled = true;
-          device.recycledAt = new Date();
-          await device.save();
-
-          const user = await User.findById(device.userId);
-          if (user) {
-            user.totalEcoCoins += device.ecoCoins;
-            user.devicesRecycled += 1;
-            user.co2Saved += 0.5;
-            await user.save();
-
-            await Transaction.create({
-              userId: user._id,
-              type: 'recycle',
-              amount: device.ecoCoins,
-              description: `Batch Synced: Recycled ${device.name}`,
-              deviceId: device._id,
-              timestamp: new Date(),
-            });
-
-            await Notification.updateMany(
-              { deviceId: device._id, userId: user._id, isRead: false },
-              { isRead: true }
-            );
-          }
-        }
-      } else {
-        // Generic status update
-        device.lastCheck = new Date();
-        await device.save();
-      }
-
-      // Persist in Cryptographic Hash Chain Audit Ledger
-      const auditResult = await recordAuditEntry({
-        deviceId: device._id.toString(),
-        nonce: eventNonce,
-        timestamp: event.timestamp || requestTimestamp || new Date(),
-        eventType: event.type || 'unknown',
-        payload,
-        signature: event.signature || requestSignature || 'batch_signed',
-        enforceWindow: false, // Offline queued events may have historical timestamps
-      });
-
-      if (auditResult.success && auditResult.entry) {
-        processedCount++;
-        results.push({
-          eventId: event.eventId || `item_${i}`,
-          nonce: eventNonce,
-          type: event.type,
-          status: 'processed',
-          sequence: auditResult.entry.sequence,
-          hash: auditResult.entry.hash,
-        });
-      } else if (auditResult.replayed || auditResult.status === 409) {
-        if (eventsList.length === 1) {
-          return NextResponse.json(
-            { error: auditResult.error || `Replay detected: Nonce '${eventNonce}' has already been processed in the audit ledger` },
-            { status: 409 }
+          const changed = await Device.updateOne(
+            { _id: envelope.deviceId, userId: device.userId, isRecycled: false }, { $set: update }, { session }
           );
+          if (changed.matchedCount !== 1) throw new ApiError(409, 'Device already recycled');
         }
-        duplicateCount++;
-        results.push({
-          eventId: event.eventId || `item_${i}`,
-          nonce: eventNonce,
-          type: event.type,
-          status: 'already_processed',
-          replayed: true,
-        });
-      } else {
-        if (eventsList.length === 1) {
-          return NextResponse.json(
-            { error: auditResult.error || 'Failed to record audit entry' },
-            { status: auditResult.status || 500 }
-          );
-        }
-        results.push({
-          eventId: event.eventId || `item_${i}`,
-          nonce: eventNonce,
-          type: event.type,
-          status: 'error',
-          error: auditResult.error,
-        });
+        const audit = await recordAuditEntry({ deviceId: envelope.deviceId, nonce: event.nonce,
+          timestamp: event.timestamp, eventType: event.type, payload: event.payload, signature, enforceWindow: false }, session);
+        if (!audit.entry) throw new Error('Audit append returned no committed entry');
+        results.push({ nonce: event.nonce, type: event.type, status: 'processed',
+          sequence: audit.entry.sequence, hash: audit.entry.hash,
+          ...(coinsAwarded !== undefined ? { coinsAwarded } : {}) });
       }
-    }
-
-    return NextResponse.json({
-      success: true,
-      deviceId: device._id,
-      processedCount,
-      duplicateCount,
-      results,
+      const response = { success: true, data: { deviceId: envelope.deviceId, processedCount: results.length, results } };
+      await SyncBatch.create([{ _id: envelope.nonce, deviceId: envelope.deviceId, digest, result: response }], { session });
+      return response;
     });
-  } catch (error: any) {
-    return NextResponse.json(
-      { error: error.message || 'Internal server error during sync' },
-      { status: 500 }
-    );
+    return NextResponse.json(result);
+  } catch (error) {
+    if (error instanceof mongoose.mongo.MongoServerError && error.code === 11000 && error.keyPattern?.nonce === 1) {
+      return apiError(new ApiError(409, 'Replay or nonce collision detected'));
+    }
+    return apiError(error);
   }
 }
 
-// GET /api/sync - Inspect device sync ledger & cryptographic chain integrity
 export async function GET(request: NextRequest) {
   try {
-    await connectDB();
-
-    const searchParams = request.nextUrl.searchParams;
-    const deviceId = searchParams.get('deviceId');
-
-    let query: any = {};
+    const user = await requireUser(request);
+    const deviceId = request.nextUrl.searchParams.get('deviceId');
+    const query: { deviceId?: string | { $in: string[] } } = {};
     if (deviceId) {
+      objectId(deviceId);
+      const device = await Device.findOne({ _id: deviceId, ...(!user.isAdmin ? { userId: user._id } : {}) });
+      if (!device) throw new ApiError(404, 'Device not found');
       query.deviceId = deviceId;
+    } else if (!user.isAdmin) {
+      const devices = await Device.find({ userId: user._id }).select('_id');
+      query.deviceId = { $in: devices.map((device) => String(device._id)) };
     }
-
-    const entries = await AuditLedger.find(query)
-      .sort({ sequence: -1 })
-      .limit(50);
-
-    const integrity = await verifyLedgerIntegrity();
-
-    return NextResponse.json({
-      success: true,
-      ledgerIntegrity: integrity,
-      count: entries.length,
-      data: entries,
-    });
-  } catch (error: any) {
-    return NextResponse.json(
-      { error: error.message || 'Failed to retrieve sync ledger' },
-      { status: 500 }
-    );
-  }
+    const entries = await AuditLedger.find(query).sort({ sequence: -1 }).limit(50);
+    return NextResponse.json({ success: true, data: {
+      entries, count: entries.length,
+      ...(user.isAdmin ? { ledgerIntegrity: await verifyLedgerIntegrity() } : {}),
+    } });
+  } catch (error) { return apiError(error); }
 }

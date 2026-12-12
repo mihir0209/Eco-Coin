@@ -1,192 +1,79 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import connectDB, { disconnectDB } from '@/lib/mongodb';
-import {
-  generateDeviceSecret,
-  canonicalizePayload,
-  createSigningString,
-  signPayload,
-  verifyDeviceSignature,
-  authenticateDeviceSubmission,
-} from '@/lib/device_auth';
-import Device from '@/models/Device';
-import User from '@/models/User';
-import mongoose from 'mongoose';
+import { describe, it, expect } from 'vitest';
+import { canonicalizePayload, createSigningString, signPayload, verifyDeviceSignature,
+  generateDeviceSecret, signSyncEnvelope, verifySyncSignature, parseSyncSubmission,
+  validateSyncFreshness, SyncEnvelope, OFFLINE_MAX_AGE_MS } from '@/lib/device_auth';
 
-describe('Cryptographic Device Attestation Suite (lib/device_auth.ts)', () => {
-  let testUser: any;
-  let testDevice: any;
-  const testSecret = generateDeviceSecret();
+function envelope(): SyncEnvelope {
+  return { version: 1, deviceId: '0123456789abcdef01234567', timestamp: Date.now(), nonce: 'batch_nonce_000001',
+    events: [{ type: 'telemetry', payload: { health: 70 }, timestamp: Date.now(), nonce: 'event_nonce_000001' }] };
+}
 
-  beforeAll(async () => {
-    await connectDB();
-    testUser = await User.create({
-      name: 'Crypto Attestation User',
-      email: `crypto_${Date.now()}@example.com`,
-      password: 'password123',
-    });
-    testDevice = await Device.create({
-      userId: testUser._id,
-      name: 'Crypto Attested iPhone',
-      type: 'smartphone',
-      health: 80,
-      eolPrediction: '18 months',
-      ecoCoins: 200,
-      status: 'good',
-      performanceScore: 85,
-      secretKey: testSecret,
-    });
+describe('Device signatures and strict version 1 envelopes', () => {
+  const key = generateDeviceSecret();
+
+  it('preserves historical canonicalization and signature verification', () => {
+    expect(canonicalizePayload({ b: 2, a: { y: 2, x: 1 } })).toBe('{"a":{"x":1,"y":2},"b":2}');
+    expect(canonicalizePayload(null)).toBe('');
+    expect(canonicalizePayload(undefined)).toBe('');
+    expect(canonicalizePayload('raw_string')).toBe('raw_string');
+    expect(canonicalizePayload(123)).toBe('123');
+    expect(canonicalizePayload([{ b: 2, a: 1 }, null])).toBe('[{"a":1,"b":2},null]');
+    expect(createSigningString({ temp: 35 }, 1700000000, 'nonce_123')).toBe('{"temp":35}:1700000000:nonce_123');
+    const input = { payload: { temp: 35 }, timestamp: 1700000000, nonce: 'nonce_123', secretKey: key };
+    const signature = signPayload(input.payload, input.timestamp, input.nonce, key);
+    expect(verifyDeviceSignature({ ...input, signature })).toBe(true);
+    expect(verifyDeviceSignature({ ...input, signature, payload: { temp: 36 } })).toBe(false);
+    expect(verifyDeviceSignature({ ...input, signature: `${signature}junk` })).toBe(false);
   });
 
-  afterAll(async () => {
-    if (testDevice) await Device.findByIdAndDelete(testDevice._id);
-    if (testUser) await User.findByIdAndDelete(testUser._id);
-    await disconnectDB();
+  it('binds device, wire version, event order, operation, payload, timestamps and nonces', () => {
+    const original = envelope();
+    original.events.push({ type: 'status', payload: {}, timestamp: original.timestamp, nonce: 'event_nonce_000002' });
+    const signature = signSyncEnvelope(original, key);
+    expect(verifySyncSignature(original, signature, key)).toBe(true);
+    const changes: SyncEnvelope[] = [
+      { ...original, deviceId: 'fedcba987654321001234567' },
+      { ...original, timestamp: original.timestamp + 1 },
+      { ...original, nonce: 'batch_nonce_000002' },
+      { ...original, events: [...original.events].reverse() },
+      { ...original, events: [{ ...original.events[0], type: 'recycle' }, original.events[1]] },
+      { ...original, events: [{ ...original.events[0], payload: { health: 71 } }, original.events[1]] },
+      { ...original, events: [{ ...original.events[0], timestamp: original.timestamp - 1 }, original.events[1]] },
+      { ...original, events: [{ ...original.events[0], nonce: 'event_nonce_000003' }, original.events[1]] },
+    ];
+    for (const changed of changes) expect(verifySyncSignature(changed, signature, key)).toBe(false);
+    expect(verifySyncSignature(original, signature, generateDeviceSecret())).toBe(false);
+    expect(() => parseSyncSubmission({ envelope: { ...original, version: 2 }, signature })).toThrow();
   });
 
-  it('generates secure 256-bit random hex secret keys', () => {
-    const s1 = generateDeviceSecret();
-    const s2 = generateDeviceSecret();
-    expect(s1).toHaveLength(64);
-    expect(s2).toHaveLength(64);
-    expect(s1).not.toBe(s2);
+  it('requires detached signatures and rejects siblings, event signatures, unknown types and legacy shapes', () => {
+    const value = envelope();
+    const signature = signSyncEnvelope(value, key);
+    expect(parseSyncSubmission({ envelope: value, signature }).envelope).toEqual(value);
+    const invalid: unknown[] = [value, { ...value, signature }, { envelope: value, signature, payload: {} },
+      { envelope: { ...value, signature }, signature },
+      { envelope: { ...value, events: [{ ...value.events[0], signature }] }, signature },
+      { envelope: { ...value, events: [{ ...value.events[0], type: 'award' }] }, signature },
+      { envelope: { ...value, events: [{ ...value.events[0], payload: { health: 101 } }] }, signature },
+      { envelope: { ...value, events: [{ ...value.events[0], payload: { health: '70' } }] }, signature },
+      { envelope: { ...value, events: [] }, signature },
+      { envelope: { ...value, events: Array.from({ length: 101 }, () => value.events[0]) }, signature },
+      { envelope: { ...value, timestamp: String(value.timestamp) }, signature },
+    ];
+    for (const body of invalid) expect(() => parseSyncSubmission(body)).toThrow();
   });
 
-  it('deterministically canonicalizes payloads regardless of key ordering', () => {
-    const obj1 = { b: 2, a: 1, c: { y: 20, x: 10 } };
-    const obj2 = { a: 1, c: { x: 10, y: 20 }, b: 2 };
-    expect(canonicalizePayload(obj1)).toBe(canonicalizePayload(obj2));
-    expect(canonicalizePayload(obj1)).toBe('{"a":1,"b":2,"c":{"x":10,"y":20}}');
-  });
-
-  it('creates signing message string with payload, timestamp, and nonce', () => {
-    const str = createSigningString({ temp: 35 }, 1700000000, 'nonce_123');
-    expect(str).toBe('{"temp":35}:1700000000:nonce_123');
-  });
-
-  it('signs payload and verifies HMAC-SHA256 signature successfully', () => {
-    const payload = { batteryHealth: 90, cycles: 120 };
-    const ts = Date.now();
-    const nonce = 'random_nonce_abc';
-
-    const signature = signPayload(payload, ts, nonce, testSecret);
-    expect(signature).toHaveLength(64); // 32 bytes in hex
-
-    const isValid = verifyDeviceSignature({
-      payload,
-      timestamp: ts,
-      nonce,
-      signature,
-      secretKey: testSecret,
-    });
-    expect(isValid).toBe(true);
-  });
-
-  it('rejects tampered payload or altered nonce/timestamp', () => {
-    const payload = { batteryHealth: 90 };
-    const ts = Date.now();
-    const nonce = 'valid_nonce';
-    const sig = signPayload(payload, ts, nonce, testSecret);
-
-    // Tampered payload
-    expect(
-      verifyDeviceSignature({
-        payload: { batteryHealth: 89 },
-        timestamp: ts,
-        nonce,
-        signature: sig,
-        secretKey: testSecret,
-      })
-    ).toBe(false);
-
-    // Tampered timestamp
-    expect(
-      verifyDeviceSignature({
-        payload,
-        timestamp: ts + 1000,
-        nonce,
-        signature: sig,
-        secretKey: testSecret,
-      })
-    ).toBe(false);
-
-    // Tampered nonce
-    expect(
-      verifyDeviceSignature({
-        payload,
-        timestamp: ts,
-        nonce: 'altered_nonce',
-        signature: sig,
-        secretKey: testSecret,
-      })
-    ).toBe(false);
-
-    // Wrong secret key
-    expect(
-      verifyDeviceSignature({
-        payload,
-        timestamp: ts,
-        nonce,
-        signature: sig,
-        secretKey: generateDeviceSecret(),
-      })
-    ).toBe(false);
-  });
-
-  it('authenticates device submission from DB lookup with 200', async () => {
-    const payload = { health: 75 };
-    const ts = Date.now();
-    const nonce = `nonce_${Date.now()}`;
-    const signature = signPayload(payload, ts, nonce, testSecret);
-
-    const result = await authenticateDeviceSubmission({
-      deviceId: testDevice._id.toString(),
-      payload,
-      timestamp: ts,
-      nonce,
-      signature,
-    });
-
-    expect(result.authorized).toBe(true);
-    expect(result.status).toBe(200);
-    expect(result.device._id.toString()).toBe(testDevice._id.toString());
-  });
-
-  it('rejects unauthorized submission with 401 when signature is invalid', async () => {
-    const result = await authenticateDeviceSubmission({
-      deviceId: testDevice._id.toString(),
-      payload: { health: 75 },
-      timestamp: Date.now(),
-      nonce: 'nonce_xyz',
-      signature: '0'.repeat(64),
-    });
-
-    expect(result.authorized).toBe(false);
-    expect(result.status).toBe(401);
-    expect(result.error).toMatch(/signature verification failed/i);
-  });
-
-  it('rejects unauthorized submission with 401 when device is unknown', async () => {
-    const fakeId = new mongoose.Types.ObjectId().toString();
-    const result = await authenticateDeviceSubmission({
-      deviceId: fakeId,
-      payload: { health: 75 },
-      timestamp: Date.now(),
-      nonce: 'nonce_xyz',
-      signature: '0'.repeat(64),
-    });
-
-    expect(result.authorized).toBe(false);
-    expect(result.status).toBe(401);
-    expect(result.error).toMatch(/unknown or unverified device/i);
-  });
-
-  it('rejects unauthorized submission with 401 when required fields are missing', async () => {
-    const result = await authenticateDeviceSubmission({
-      deviceId: testDevice._id.toString(),
-      // missing nonce, timestamp, signature
-    });
-
-    expect(result.authorized).toBe(false);
-    expect(result.status).toBe(401);
+  it('uses milliseconds only and enforces envelope and offline event age boundaries', () => {
+    const value = envelope();
+    const now = value.timestamp;
+    value.events[0].timestamp = now - OFFLINE_MAX_AGE_MS;
+    expect(() => validateSyncFreshness(value, now)).not.toThrow();
+    value.events[0].timestamp--;
+    expect(() => validateSyncFreshness(value, now)).toThrow(/30 days/);
+    value.events[0].timestamp = now + 300001;
+    expect(() => validateSyncFreshness(value, now)).toThrow();
+    value.events[0].timestamp = now;
+    expect(() => validateSyncFreshness({ ...value, timestamp: now - 300001 }, now)).toThrow(/300s/);
+    expect(() => validateSyncFreshness({ ...value, timestamp: Math.floor(now / 1000) }, now)).toThrow();
   });
 });

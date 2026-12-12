@@ -1,7 +1,6 @@
-import mongoose, { Schema, model, models, Document } from 'mongoose';
+import { Schema, model, models, Document, type Model } from 'mongoose';
 
 export interface IReward extends Document {
-  _id: string;
   title: string;
   description: string;
   costInCoins: number;
@@ -49,6 +48,6 @@ const RewardSchema = new Schema<IReward>(
 // Index for better query performance
 RewardSchema.index({ isActive: 1, costInCoins: 1 });
 
-const Reward = models.Reward || model<IReward>('Reward', RewardSchema);
+const Reward = (models.Reward as Model<IReward> | undefined) || model<IReward>('Reward', RewardSchema);
 
 export default Reward;
