@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { assertSameOrigin } from '@/lib/http';
 import { NextRequest } from 'next/server';
 import connectDB, { disconnectDB } from '@/lib/mongodb';
 import { POST as register } from '@/app/api/auth/register/route';
@@ -9,6 +10,32 @@ beforeAll(async () => { await connectDB(); });
 afterAll(disconnectDB);
 
 describe('Registration origin authority', () => {
+  it('pins production browser requests to a configured external origin', () => {
+    const origin = 'https://evaluation.example.test';
+    const req = (base: string) => new NextRequest(`${base}/api/auth/login`, { headers: { host: new URL(base).host, origin: base } });
+    try {
+      vi.stubEnv('NODE_ENV', 'production');
+      expect(() => assertSameOrigin(req(origin))).toThrow(/configured/i);
+      vi.stubEnv('ECOCOIN_ORIGIN', origin);
+      expect(() => assertSameOrigin(req(origin))).not.toThrow();
+      for (const base of ['https://other.example.test', 'http://evaluation.example.test', `${origin}:444`]) {
+        expect(() => assertSameOrigin(req(base))).toThrow();
+      }
+      for (const base of ['http://example.test', `${origin}/path`, 'invalid']) {
+        vi.stubEnv('ECOCOIN_ORIGIN', base);
+        expect(() => assertSameOrigin(req(origin))).toThrow(/configured/i);
+      }
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('bounds actual request bytes and requires a JSON media type before registration', async () => {
+    const target = 'http://localhost:3000';
+    const post = (body: string, type: string) => register(new NextRequest(`${target}/api/auth/register`, {
+      method: 'POST', headers: { origin: target, 'content-type': type }, body,
+    }));
+    expect((await post(JSON.stringify({ name: '🍃'.repeat(5000) }), 'application/json; charset=utf-8')).status).toBe(413);
+    expect((await post('{}', 'text/plain')).status).toBe(415);
+  });
   it.each(['127.0.0.1:3100', 'localhost:3100', 'app.example.test'])('registers through the real same-origin Host %s', async (host) => {
     const protocol = host === 'app.example.test' ? 'https:' : 'http:';
     const email = `origin-${host.replace(/[:.]/g, '-')}@example.test`;

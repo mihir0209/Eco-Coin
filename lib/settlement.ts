@@ -2,10 +2,10 @@ import crypto from 'crypto';
 import mongoose, { ClientSession } from 'mongoose';
 import connectDB from '@/lib/mongodb';
 import { ApiError, objectId } from '@/lib/http';
-import Device, { IDevice } from '@/models/Device';
-import DeviceCode from '@/models/DeviceCode';
+import Device, { isDeviceCredit, type IDevice } from '@/models/Device';
+import DeviceCode, { isDeviceCodeCredit } from '@/models/DeviceCode';
 import User from '@/models/User';
-import Reward from '@/models/Reward';
+import Reward, { isRewardCost } from '@/models/Reward';
 import Transaction, { ITransaction } from '@/models/Transaction';
 import Notification from '@/models/Notification';
 
@@ -24,27 +24,29 @@ export async function registerDevice(code: string, userId: string): Promise<{
   return mongoose.connection.transaction(async (session) => {
     const claim = await DeviceCode.findOneAndUpdate(
       { code: code.toUpperCase(), isRegistered: false },
-      { $set: { isRegistered: true, registeredBy: userId, registeredAt: new Date() } }, { new: true, session }
+      { $set: { isRegistered: true, registeredBy: userId, registeredAt: new Date() } }, { returnDocument: 'after', session }
     );
     if (!claim) {
       const exists = await DeviceCode.exists({ code: code.toUpperCase() }).session(session);
       throw new ApiError(exists ? 409 : 404, exists ? 'Device code already registered' : 'Device code not found');
     }
+    const coinsAwarded = claim.ecoCoinsValue;
+    if (!isDeviceCodeCredit(coinsAwarded)) throw new ApiError(400, 'Invalid device code credit');
     const user = await User.findByIdAndUpdate(userId, {
-      $inc: { totalEcoCoins: claim.ecoCoinsValue, devicesOwned: 1 },
-    }, { new: true, session });
+      $inc: { totalEcoCoins: coinsAwarded, devicesOwned: 1 },
+    }, { returnDocument: 'after', session });
     if (!user) throw new ApiError(404, 'User not found');
     const [device] = await Device.create([{
       userId, name: `${claim.brand} ${claim.deviceModel}`, type: claim.deviceType,
-      health: 100, eolPrediction: '36+ months', ecoCoins: claim.ecoCoinsValue,
+      health: 100, eolPrediction: '36+ months', ecoCoins: coinsAwarded,
       status: 'good', performanceScore: 100, isRecycled: false,
       ...(!['monitor', 'desktop'].includes(claim.deviceType) ? { batteryHealth: 100 } : {}),
     }], { session });
     await Transaction.create([{
-      userId, type: 'earn', amount: claim.ecoCoinsValue,
+      userId, type: 'earn', amount: coinsAwarded,
       description: `Registered new device: ${device.name}`, deviceId: device._id,
     }], { session });
-    return { device, coinsAwarded: claim.ecoCoinsValue, newBalance: user.totalEcoCoins };
+    return { device, coinsAwarded, newBalance: user.totalEcoCoins };
   });
 }
 
@@ -55,22 +57,24 @@ export async function recycleDevice(deviceId: string, userId: string, session: C
   objectId(userId);
   if (!session.inTransaction()) throw new Error('Recycling requires an active MongoDB transaction');
   const device = await Device.findOneAndUpdate(
-    { _id: deviceId, userId, isRecycled: false }, { $set: { isRecycled: true, recycledAt: new Date() } }, { new: true, session }
+    { _id: deviceId, userId, isRecycled: false }, { $set: { isRecycled: true, recycledAt: new Date() } }, { returnDocument: 'after', session }
   );
   if (!device) {
     const owned = await Device.exists({ _id: deviceId, userId }).session(session);
     throw new ApiError(owned ? 409 : 404, owned ? 'Device already recycled' : 'Device not found');
   }
+  const coinsAwarded = device.ecoCoins;
+  if (!isDeviceCredit(coinsAwarded)) throw new ApiError(400, 'Invalid device recycling credit');
   const co2Saved = 0.5;
   const user = await User.findByIdAndUpdate(userId, {
-    $inc: { totalEcoCoins: device.ecoCoins, devicesRecycled: 1, co2Saved },
-  }, { new: true, session });
+    $inc: { totalEcoCoins: coinsAwarded, devicesRecycled: 1, co2Saved },
+  }, { returnDocument: 'after', session });
   if (!user) throw new ApiError(404, 'User not found');
   await Transaction.create([{
-    userId, type: 'recycle', amount: device.ecoCoins, description: `Recycled ${device.name}`, deviceId,
+    userId, type: 'recycle', amount: coinsAwarded, description: `Recycled ${device.name}`, deviceId,
   }], { session });
   await Notification.updateMany({ deviceId, userId, isRead: false }, { $set: { isRead: true } }, { session });
-  return { device, coinsAwarded: device.ecoCoins, newBalance: user.totalEcoCoins, co2Saved };
+  return { device, coinsAwarded, newBalance: user.totalEcoCoins, co2Saved };
 }
 
 function priorRedemption(transaction: Pick<ITransaction, 'rewardId' | 'status' | 'settlementResult'>, rewardId: string): RedemptionResult {
@@ -85,7 +89,7 @@ function priorRedemption(transaction: Pick<ITransaction, 'rewardId' | 'status' |
     newBalance: result.newBalance, receiptHash: result.receiptHash, settledAt: result.settledAt, idempotent: true };
 }
 
-export async function redeemReward(rewardId: string, userId: string, idempotencyKey: string): Promise<RedemptionResult> {
+export async function redeemReward(rewardId: string, userId: string, idempotencyKey: string, expectedCost?: unknown): Promise<RedemptionResult> {
   rewardId = objectId(rewardId).toLowerCase();
   userId = objectId(userId).toLowerCase();
   if (typeof idempotencyKey !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(idempotencyKey)) {
@@ -97,15 +101,19 @@ export async function redeemReward(rewardId: string, userId: string, idempotency
     return await mongoose.connection.transaction(async (session) => {
       const existing = await Transaction.findOne({ userId, type: 'redeem', idempotencyKey }).session(session);
       if (existing) return priorRedemption(existing, rewardId);
+      // Older browser intents have no saved price. Explicit null only looks up a receipt.
+      if (expectedCost === null) throw new ApiError(412, 'No receipt was found. Review the current price before redeeming.');
+      if (expectedCost !== undefined && !isRewardCost(expectedCost)) throw new ApiError(400, 'Invalid expected price');
       const receiptSecret = process.env.ATTESTATION_SECRET;
       if (!receiptSecret || Buffer.byteLength(receiptSecret) < 32) throw new ApiError(503, 'Settlement signing is not configured');
       const reward = await Reward.findById(rewardId).session(session);
       if (!reward) throw new ApiError(404, 'Reward not found');
       if (!reward.isActive) throw new ApiError(400, 'This reward is no longer active');
       const cost = reward.costInCoins;
-      if (!Number.isSafeInteger(cost) || cost < 0) throw new ApiError(400, 'Invalid reward cost');
+      if (!isRewardCost(cost)) throw new ApiError(400, 'Invalid reward cost');
+      if (expectedCost !== undefined && expectedCost !== cost) throw new ApiError(412, 'The price changed. No points were deducted. Review the new price before redeeming.');
       const user = await User.findOneAndUpdate(
-        { _id: userId, totalEcoCoins: { $gte: cost } }, { $inc: { totalEcoCoins: -cost } }, { new: true, session }
+        { _id: userId, totalEcoCoins: { $gte: cost } }, { $inc: { totalEcoCoins: -cost } }, { returnDocument: 'after', session }
       );
       if (!user) {
         const exists = await User.exists({ _id: userId }).session(session);

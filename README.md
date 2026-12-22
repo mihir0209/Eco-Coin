@@ -1,14 +1,20 @@
 # Eco-Coin
 
-Eco-Coin is a Next.js application for registering manufacturer-coded devices, reviewing reported health, recording recycling, earning account points and redeeming a catalog of rewards. It uses server-side cookie sessions and a MongoDB replica set.
+Eco-Coin is a private evaluation app for tracking devices, recording recycling and spending account points. It uses Next.js, server-side sessions and a MongoDB replica set.
 
-Health values and remaining-life labels are reported estimates, not AI predictions. CO₂ totals are bookkeeping estimates, not measured or certified environmental outcomes. Recording recycling does not arrange collection or independently verify physical recycling. Eco-Coins are application points, not cryptocurrency. Redemption records a points debit and a signed receipt; it does not implement a payment, merchant coupon, donation transfer or external fulfillment service. A catalog operator must describe any separate fulfillment arrangements honestly.
+| Tab | What you can do |
+| --- | --- |
+| **Devices** | Enter a manufacturer code or scan its QR, check reported values and confirm a recycling report for any active device you own. |
+| **History** | Check your balance, recycling records and point changes. Choose **Load older entries** to go back ten at a time and **View receipt** to see a settled redemption. |
+| **Rewards** | Check earnings and spend points on evaluation offers. A redemption deducts points and creates a signed receipt. |
+
+Health and performance start at 100 until the device reports them. Remaining life and CO₂ savings are estimates. Recycling is self-reported. Eco-Coin does not collect devices, verify recycling, issue cryptocurrency, or deliver goods, discounts or donations.
 
 ## Requirements
 
 - Node.js 24 LTS and npm.
 - MongoDB configured as a replica set (or an Atlas deployment supporting transactions).
-- Next.js 15 and React 19, using the patched versions in the lockfile. Install the locked dependency set rather than overriding peer dependencies.
+- Next.js 15 and React 19 are included in the lockfile. The app bundles Playfair Display and Source Sans 3 locally.
 
 ## Local setup
 
@@ -16,95 +22,114 @@ Health values and remaining-life labels are reported estimates, not AI predictio
 npm ci
 ```
 
-Copy `.env.example` to `.env.local`. Set `MONGODB_URI` explicitly and set `ATTESTATION_SECRET` to an independently generated secret of at least 32 bytes. Keep environment files and secrets out of version control.
+For development, copy [`.env.example`](.env.example) to `.env.local`. Set `MONGODB_URI` explicitly and set `ATTESTATION_SECRET` to an independently generated secret of at least 32 random bytes. Keep both private. For a disposable production check, follow [the release steps](OPERATIONS.md#reproducible-local-gates) in a checkout without these environment files.
 
-For a persistent development database, run this in a separate terminal:
+For a persistent development database, run the following in a separate terminal.
 
 ```sh
 npm run db
 ```
 
-This starts one loopback-only replica-set member using WiredTiger storage in `./data/db`. The default URI is:
+This starts one loopback-only replica-set member using WiredTiger storage in `./data/db`. The example environment uses this URI.
 
 ```text
 mongodb://127.0.0.1:27017/ecocoin?replicaSet=ecocoin-local
 ```
 
-An occupied port or database startup failure stops the command. It never selects a different database, seeds records or falls back to temporary storage. `LOCAL_DB_PATH` and `MONGODB_PORT` can explicitly override the storage path and port. Back up existing data before changing database configuration; do not point concurrent processes at one storage directory. The MongoDB binary may need to download on first use, so this is not guaranteed to work offline.
+The first run may download MongoDB. To use a different directory or port, set `LOCAL_DB_PATH` or `MONGODB_PORT` in the database process environment before the first start. Match the URI to that port. Reuse the same directory and port on restart. The runner checks the saved replica set and waits until it can accept writes. If the port is occupied or differs from the saved address, startup stops.
+
+Once the database is ready, start Next.js.
 
 ```sh
 npm run dev
 ```
 
-Open http://localhost:3000 and register an account. Login and registration create a seven-day, HTTP-only session cookie. Logout revokes the current session. Production requires HTTPS for its secure cookie. Browser API requests are relative, same-origin requests; no public API host setting is needed. Cookie mutations require an exact same-origin `Origin` header, including in non-browser clients.
+Open http://localhost:3000 and register an account. Camera access needs localhost or HTTPS and browser permission. Manual entry works without camera access.
+
+## Account access
+
+Sign-in and registration create a seven-day session with an HTTP-only cookie. **Sign out** ends this session. **Account settings → Sign out everywhere** asks for your current password and ends all your sessions.
+
+1. To prepare for a forgotten password, open **Account settings → Create recovery code** and confirm your password. Save the code privately offline. It appears once. Replacing or removing it invalidates the previous code.
+2. On the sign-in page, choose **Use a recovery code**. Enter the account email, your saved code and a new password. Spaces and hyphens in the code are optional.
+3. A successful reset consumes the code and signs you out everywhere. Sign in again and create a new code if you want to keep recovery enabled.
+
+There is no reset email. Losing both the password and the code leaves no self-service recovery path. Administrator accounts cannot use recovery codes.
 
 ## Optional demo fixtures
 
-Seeding is never automatic. Only use demo fixtures in a disposable development database. Configure `ECOCOIN_DEMO_SEED=1`, a valid `DEMO_EMAIL`, and a unique `DEMO_PASSWORD` of at least 12 characters in your local environment, then run:
+To try the full flow on a dedicated development replica set, set `ECOCOIN_DEMO_SEED=1`, `DEMO_EMAIL` and a unique `DEMO_PASSWORD` of 12–1024 characters in `.env.local` or the process environment. Then run the seed command once.
 
 ```sh
 npm run seed
 ```
 
-The command requires an explicit persistent replica-set URI and refuses production and `memory` mode. It adds a demo account only if that email is absent, one clearly labeled demo redemption reward, and manufacturer code `DEMODEV1-0100` only where absent. Existing accounts, passwords, balances and records are not reset or deleted. Every newly created password is scrypt-hashed. No credentials are built into the UI or seeded on import. Register the demo code from My Devices; it can be claimed only once. There are no invented devices, transaction history or environmental totals.
+The command inserts missing fixtures only. Rerunning it preserves existing passwords, balances, claimed codes, edited or deactivated offers and timestamps. It refuses production and `memory` mode. There is no automatic seeding.
+
+With fresh fixtures, sign in to the demo account and check the balance after each step.
+
+1. In **Devices → Add device**, enter `DEMODEV1-0100` once. The balance rises from 0 to 100.
+2. Choose **Record recycling** and confirm the demo report. The device moves permanently to **History** and the balance reaches 200.
+3. In **Rewards**, redeem **Demo redemption receipt** for 100. History shows three entries and 100 remaining points.
+
+If a response is lost, check **Devices** and **History** for a claim or recycling report. For a redemption, keep browser storage intact and choose **Rewards → Retry pending redemption** in the original browser and account. It reuses the saved request so a committed debit returns its original receipt.
 
 ## Product API
 
-Normal responses use `{ success: true, data: ... }`; failures use `{ success: false, error: ... }`. Requests are scoped to the session owner, not a browser-supplied user ID.
+The browser uses relative URLs. Send JSON objects with `Content-Type: application/json` and the exact same-origin `Origin` header for browser writes. Normal responses use `{ success: true, data: ... }` and failures use `{ success: false, error: ... }`. The session determines the owner. `expectedOwnerId` checks that the account displayed when the action began is still signed in.
 
-- `POST /api/auth/register`, `POST /api/auth/login`: account/session creation.
-- `GET /api/auth/session`, `POST /api/auth/logout`: current profile/session revocation.
-- `GET /api/dashboard`: current-owner devices, balance, counters and recent transactions.
-- `GET /api/users`, `PUT /api/users`: current profile; update name/avatar only.
-- `GET /api/devices`, `PUT /api/devices`: owned devices; rename only.
-- `POST /api/devices/register`: `{ code }`; atomic single-claim registration and credit.
-- `POST /api/devices/recycle`: `{ deviceId }`; atomic recording and credit, once per device.
-- `POST /api/devices/credentials`: `{ deviceId, password }`; password-confirmed rotation returning the new device secret once. Device lists do not disclose secrets.
-- `GET /api/notifications`, `PUT /api/notifications`: owner alerts; `{ id, isRead: true }` dismisses an alert, not a timed snooze.
-- `GET /api/transactions`: owner point history.
-- `GET /api/rewards`: active catalog. Catalog writes require administrator authority.
-- `POST /api/rewards/redeem`: `{ rewardId, idempotencyKey }`; atomic debit and receipt. Reuse the same key for the same logical action after a timeout or unknown response. The dashboard persists the pending action per account before sending, including across reloads, and blocks new redemptions until confirmation. Do not clear browser storage to bypass an unresolved action.
-- `POST /api/sync`: authenticated, versioned signed device batches; not an anonymous balance or telemetry writer.
+| Route | Contract |
+| --- | --- |
+| `POST /api/auth/register`, `POST /api/auth/login` | Create an account or sign in. New passwords require 8–1024 characters. |
+| `GET /api/auth/session`, `POST /api/auth/logout` | Read the current profile or revoke the current session. |
+| `POST /api/auth/account` | Send `{ action, expectedOwnerId, password }`. Actions are `create-code` (also replaces), `remove-code` and `sign-out-all`. |
+| `POST /api/auth/recover` | Send `{ email, code, password }` with the saved 48-character code and new password. Sign in separately. |
+| `GET /api/dashboard` | Owner profile, active and recycled devices, earnings, ten recent transactions and `hasOlderTransactions`. |
+| `GET /api/users`, `PUT /api/users` | Read the current profile or update name/avatar. |
+| `GET /api/devices`, `PUT /api/devices` | Read owned devices or rename one. |
+| `POST /api/devices/register` | The dashboard sends `{ code, expectedOwnerId }`. The owner check is optional for older clients. Each code credits once. |
+| `POST /api/devices/recycle` | Send `{ deviceId }` to record recycling and credit once per device. |
+| `POST /api/devices/credentials` | Send `{ deviceId, password }` to rotate an active device's secret. The response shows the new secret once. |
+| `GET /api/notifications`, `PUT /api/notifications` | Read alerts or dismiss one with `{ id, isRead: true }`. |
+| `GET /api/transactions` | `limit` accepts 1–100, default 100. When `hasMore` is true, pass the last entry’s `_id` as `before`. Keep the same optional `type` filter. |
+| `GET /api/rewards` | Read active offers with valid prices. Pass `id` to read one offer. |
+| `POST`, `PUT`, `DELETE /api/rewards` | Administrators can create, edit or deactivate an offer. Send `costInCoins` as a nonnegative safe integer, including zero. Use `id` in the update body or the delete query. |
+| `POST /api/rewards/redeem` | New browser requests send `{ rewardId, idempotencyKey, expectedOwnerId, expectedCost }`; retry the same key and displayed price. A changed price returns `412` without a debit. Older clients may omit `expectedCost`; explicit `null` only checks for an existing receipt. |
+| `POST /api/sync`, `GET /api/sync` | Submit a signed device batch or read audit entries as the owner or administrator. See [the sync contract](FOUNDATION.md#device-credentials-and-synchronization). |
+
+Authentication limits are shared across instances using MongoDB. A `429` response includes `Retry-After` in seconds. See [identity and sessions](FOUNDATION.md#identity-and-sessions) for the attempt budgets.
+
+Historical offers with invalid prices stay in the database. They are hidden from the catalog and cannot be redeemed. A retry of an already settled redemption returns its original receipt.
+
+## Accounting and release checks
+
+After configuring the database migration, `MONGODB_URI`, `ECOCOIN_ORIGIN` and `ATTESTATION_SECRET` privately, run `npm run ops:preflight` to check deployment configuration, transaction reads and migration-owned indexes. `npm run db:reconcile` prints aggregate-only counts for balances, offers and historical buy orders; it never adjusts records. Capture a restore checkpoint to a new file with `npm run db:checkpoint -- capture <checkpoint-file>` and compare a restored database with `npm run db:checkpoint -- verify <checkpoint-file>`. Keep that checkpoint outside the database backup.
+
+After a build, `npm run smoke:restart` rehearses reseeding and recovering a receipt across an application and persistent database restart. `npm run smoke:browser` checks changed displayed prices, saved redemption requests and unusable historical device credits over local HTTPS.
 
 ## Administration and retained obligations
 
-Administrator authority is provisioned only by the trusted operator CLI, never by registration/profile fields:
-
-```sh
-npm run admin:provision -- email@example.com
-```
-
-Use the explicit migration CLI before serving an existing database:
+Back up an existing database and [rehearse the migration](OPERATIONS.md#existing-database-migration) before serving it. Both operator commands read `MONGODB_URI` directly from the process environment. Provisioning requires an existing account.
 
 ```sh
 npm run db:migrate
+npm run admin:provision -- email@example.com
 ```
 
-Follow the CLI's validation/errors; do not drop collections or overwrite historical records to bypass migration failures. Back up the configured database first. Experimental product engines are retired, but historical records and outstanding obligations are retained.
-
-`/api/admin/retirement` is administrator-only: `GET` enumerates retained resources or records, and `POST` records an explicit operator-approved disposition. Disposition requires password reauthentication and the exact historical snapshot hash. Approved payouts are bounded, credited atomically with immutable unique settlement receipts and point transactions. Balances/refunds are not inferred from ambiguous historical data. Review the retained record and approval evidence before disposition; this is not an automatic refund service. No public dashboard or user registration grants this authority.
-
-Disposition body: `{resource, recordId, snapshotHash, reason, evidence, payouts:[{userId, amount}], password}`. `GET ?resource=<original model name>&after=<last ObjectId>` pages 50 records with secret fields redacted and their snapshot hashes. Reasons must be 10–2000 characters; reconciliation/consent evidence 20–10000. At most 40 distinct beneficiaries; positive amounts with at most four decimal places. Review previous partial writes and outside settlements first. Active stakes retain original maturity/yield/15% early-withdrawal terms; no owner is forced into early withdrawal. Buy-order refunds are bounded by the original remaining escrow; sell orders receive no coins. Vault close-out must explicitly allocate all unreleased funding within recorded beneficiary limits. LP, bond, bridge and other nominal/external records can record external disposition evidence but cannot mint core points. Original documents are never rewritten or deleted.
-
-Both operator commands require an explicitly configured `MONGODB_URI` in their process environment. Provisioning revokes existing sessions without changing the password or balance. Index migration stops on duplicate per-user redemption keys, creates the replacement compound unique index before removing the obsolete global key index, and preserves every transaction and unrelated index. Neither command automatically repairs disputed history.
-
-Device sync accepts only `{envelope:{version:1,deviceId,timestamp,nonce,events:[{type,payload,timestamp,nonce}]},signature}`. Timestamps are integer milliseconds. The HMAC covers the complete canonical envelope, including device identity, all event types, nonces, payloads and timestamps. Legacy credentials must be rotated through the owner/password endpoint before sync; historical audit hashes are not rewritten. Cross-device reuse, payload/type substitution and replay with altered contents are rejected. Batch settlement and its audit/head updates commit or abort together.
+Migration prepares redemption, history and authentication expiry indexes. Provisioning clears the account’s recovery code and revokes all sessions while preserving its password and balance. Historical obligations remain available through the [administrator retirement API](ONBOARDING.md#retirement-operator-request-contract). New fractional buy refunds require reconciliation and cannot be rounded down.
 
 ## Database modes and operations
 
-The application fails closed if `MONGODB_URI` is absent or unavailable. A configured URI is used as supplied, including its database name. It does not silently select another database. `MONGODB_URI=memory` is an explicit disposable replica-set opt-in only for development/test; it starts empty and is prohibited in production. Do not use it for durable user data. Production and seed operations must use a separately managed persistent database with appropriate credentials, backups and network access controls.
+Every persistent `MONGODB_URI` must name one database in its path. A host alone, `/` or `authSource` alone is insufficient. Connection failures never switch databases.
 
-Source modules do not seed or start CLI daemons on import. Connection failure messages omit URI credentials. Keep signing keys private; do not rotate them casually if outstanding receipts need verification.
+`MONGODB_URI=memory` explicitly starts an empty disposable replica set in development or test only. Use a persistent replica set for the demo seed and a separately managed database for deployment.
+
+For deployment, set `ECOCOIN_ORIGIN` to the exact external HTTPS origin, such as `https://evaluation.example.test`, including any nonstandard port and omitting the trailing slash. Preserve that host and scheme through the proxy. `npm start` runs the production build. Secure cookies require HTTPS. Keep signing keys available for historical receipt verification.
 
 ## Verification and deployment
 
-The repository uses Vitest. Run scoped tests against its disposable test database, never production data; test setup explicitly opts into isolated replica sets. The connector tests use mocks to exercise configuration failures without contacting a configured database. Static checks and production build use the package scripts:
+Run `npm run typecheck`, `npm run lint` and `npm test`. Vitest uses disposable databases. The full suite includes the cold restore drill, which also runs separately with `npm run test:restore`.
 
-Run `npm run typecheck` and `npm run lint` for static gates. Run the relevant files with `npm test -- tests/api/auth.test.ts` (or other scoped paths); test setup overrides database configuration with disposable replica sets. MongoDB binary downloads may be needed on the first run.
+After `npm run build`, run `npm run smoke:production` for HTTP checks and `npm run smoke:browser` for two-instance HTTPS checks. The browser check needs OpenSSL and Playwright Chromium. Both checks refuse local Next.js environment files and start their own servers.
 
-```sh
-npm run build
-npm start
-```
-
-A build or passing test is not security certification. Review deployment-specific authentication, abuse controls, database access, backup/restore and secret handling before making a service public.
+See [Operations](OPERATIONS.md) for the exact commands and staging procedure, [Onboarding](ONBOARDING.md) for the code map, [Foundation](FOUNDATION.md) for product rules and open decisions, and [Platform redesign](PLATFORM-REDESIGN.md) for the architecture choices.

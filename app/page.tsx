@@ -3,669 +3,500 @@
 import { useState, useEffect, useRef, useCallback } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Badge } from "@/components/ui/badge"
-import { Progress } from "@/components/ui/progress"
+import { Brand } from "@/components/brand"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
+import { AccountSettings } from "@/components/account-settings"
 import {
-  Smartphone,
-  Laptop,
-  Monitor,
-  Coins,
-  Recycle,
-  AlertTriangle,
-  CheckCircle,
-  Leaf,
-  Bell,
-  Wallet,
-  Loader2,
-  LogOut,
-  Plus,
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
+import {
+  Bell, CheckCircle, Coins, Cpu, Laptop, Loader2, Monitor, PcCase,
+  Recycle, ScanLine, Smartphone, Tablet, Watch,
 } from "lucide-react"
-import { authApi, dashboardApi, deviceApi, notificationApi, rewardApi } from "@/lib/api"
-import type { User, Reward, Notification as NotificationType, DashboardData } from "@/lib/types"
-import { toast } from "sonner"
+import { dashboardApi, deviceApi, notificationApi, rewardApi, transactionApi } from "@/lib/api"
+import { pendingRedemptionSchema, type PendingRedemption, type Device, type Reward, type Notification as NotificationType, type DashboardData } from "@/lib/types"
 import { RegisterDevice } from "@/components/register-device"
-
-type PendingRedemption = { rewardId: string; key: string }
 
 function restoreRedemption(storageKey: string): PendingRedemption | null {
   const stored = localStorage.getItem(storageKey)
-  if (!stored) return null
-  const value: unknown = JSON.parse(stored)
-  if (typeof value !== "object" || value === null || !("rewardId" in value) || !("key" in value) ||
-      typeof value.rewardId !== "string" || typeof value.key !== "string" ||
-      !/^[a-f0-9]{24}$/i.test(value.rewardId) || !/^[A-Za-z0-9_-]{16,128}$/.test(value.key)) {
-    throw new Error("Invalid pending redemption. Contact support before making another redemption.")
-  }
-  return { rewardId: value.rewardId, key: value.key }
+  return stored === null ? null : pendingRedemptionSchema.parse(JSON.parse(stored))
 }
 
-const getDeviceIcon = (type: string) => {
-  switch (type) {
-    case "smartphone":
-      return <Smartphone className="h-5 w-5" />
-    case "laptop":
-      return <Laptop className="h-5 w-5" />
-    case "monitor":
-      return <Monitor className="h-5 w-5" />
-    default:
-      return <Smartphone className="h-5 w-5" />
-  }
+function sameRequest(saved: PendingRedemption | null, intent: PendingRedemption) {
+  return saved?.key === intent.key && saved.rewardId === intent.rewardId && saved.expectedCost === intent.expectedCost
 }
 
-const getStatusColor = (status: string) => {
-  switch (status) {
-    case "critical":
-      return "destructive"
-    case "warning":
-      return "secondary"
-    case "good":
-      return "default"
-    default:
-      return "default"
+type RedemptionReservation =
+  | { kind: "ready"; intent: PendingRedemption }
+  | { kind: "review"; intent: PendingRedemption }
+  | { kind: "busy"; intent: PendingRedemption }
+  | { kind: "cleared" }
+
+type RedemptionAttempt = { reservation: RedemptionReservation; response?: Awaited<ReturnType<typeof rewardApi.redeem>> }
+
+async function redeemWithinReservation(
+  storageKey: string,
+  ownerId: string,
+  pending: PendingRedemption | null,
+  setPending: (value: PendingRedemption | null) => void,
+  offer?: Reward,
+): Promise<RedemptionAttempt> {
+  return await navigator.locks.request(`eco-coin:redemption:${ownerId}`, { ifAvailable: true }, async (lock): Promise<RedemptionAttempt> => {
+    const stored = restoreRedemption(storageKey)
+    if (!lock) return { reservation: stored ? { kind: "busy", intent: stored } : { kind: "cleared" } }
+    const reservation: RedemptionReservation = stored
+      ? (offer || !sameRequest(pending, stored) ? { kind: "review", intent: stored } : { kind: "ready", intent: stored })
+      : offer
+        ? { kind: "ready", intent: { rewardId: offer._id, expectedCost: offer.costInCoins, key: crypto.randomUUID() } }
+        : { kind: "cleared" }
+    if (reservation.kind !== "ready") return { reservation }
+    if (!stored) localStorage.setItem(storageKey, JSON.stringify(reservation.intent))
+    // Hold the browser-wide lock through the request and definitive cleanup.
+    // Another tab must not submit the old key while this attempt is in flight.
+    setPending(reservation.intent)
+    const response = await rewardApi.redeem(reservation.intent, ownerId)
+    const definitive = response.success || response.status === 400 || response.status === 404 || response.status === 412
+    if (!response.uncertain && definitive) {
+      const latest = restoreRedemption(storageKey)
+      if (sameRequest(latest, reservation.intent)) {
+        localStorage.removeItem(storageKey)
+        setPending(null)
+      } else setPending(latest)
+    }
+    return { reservation, response }
+  })
+}
+
+const icons = { smartphone: Smartphone, laptop: Laptop, monitor: Monitor, tablet: Tablet, smartwatch: Watch, desktop: PcCase, other: Cpu }
+const statusColors = { good: "text-primary", warning: "text-amber-800", critical: "text-destructive" }
+const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
+const formatDate = (value: string) => dates.format(new Date(value))
+
+type DeviceProps = { device: Device; onRecorded: (message: string) => void }
+
+function RecyclingAction({ device, onRecorded }: DeviceProps) {
+  const [open, setOpen] = useState(false)
+  const [recording, setRecording] = useState(false)
+  const [error, setError] = useState("")
+
+  if (device.ecoCoins === null) {
+    return <p className="max-w-prose text-muted-foreground sm:pl-15">Recycling credit unavailable. Contact the evaluation team to review this device.</p>
   }
+
+  async function record() {
+    if (recording) return
+    setRecording(true)
+    const response = await deviceApi.recycle(device._id)
+    setRecording(false)
+    if (response.success && response.data) {
+      setOpen(false)
+      onRecorded(`Recycling recorded for ${device.name}. You earned ${response.data.coinsAwarded} Eco-Coins.`)
+    } else if (response.status === 409) {
+      setOpen(false)
+      onRecorded(`Recycling was already recorded for ${device.name}.`)
+    } else {
+      setError(response.error || "Couldn’t save this report. Try again.")
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 sm:pl-15">
+      <p className="text-sm text-muted-foreground">Recycling credit · {device.ecoCoins} Eco-Coins</p>
+      <AlertDialog open={open} onOpenChange={value => { if (!recording) { setOpen(value); setError("") } }}>
+        <AlertDialogTrigger asChild><Button variant="outline" className="h-11"><Recycle aria-hidden />Record recycling</Button></AlertDialogTrigger>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto rounded-xl shadow-none [overflow-wrap:anywhere]">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Record recycling for {device.name}?</AlertDialogTitle>
+            <AlertDialogDescription className="text-base">Confirm only if you’ve already recycled this device. This permanently moves it to History and adds {device.ecoCoins} Eco-Coins. Eco-Coin cannot arrange pickup or verify recycling.</AlertDialogDescription>
+          </AlertDialogHeader>
+          {error && <p role="alert" className="text-destructive">{error}</p>}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={recording} className="h-11">Cancel</AlertDialogCancel>
+            <Button onClick={record} disabled={recording} className="h-11">{recording ? "Recording…" : "Confirm recycling"}</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}
+
+function DeviceRow({ device, onRecorded }: DeviceProps) {
+  const Icon = icons[device.type]
+  return (
+    <li className="py-6">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3">
+        <span className="row-span-2 rounded-lg bg-card p-3 text-primary"><Icon className="size-6" aria-hidden /></span>
+        <h2 className="text-xl font-semibold">{device.name}</h2>
+        <span className={`font-semibold capitalize ${statusColors[device.status]}`}>{device.status}</span>
+        <p className="col-span-2 text-sm text-muted-foreground">Last update {formatDate(device.lastCheck)}</p>
+      </div>
+      <dl className="my-5 grid grid-cols-2 gap-4 tabular-nums sm:grid-cols-4 sm:pl-15">
+        <div><dt className="text-sm text-muted-foreground">Health</dt><dd className="font-semibold">{device.health}%</dd></div>
+        <div><dt className="text-sm text-muted-foreground">Battery health</dt><dd className="font-semibold">{device.batteryHealth == null ? "Unavailable" : `${device.batteryHealth}%`}</dd></div>
+        <div><dt className="text-sm text-muted-foreground">Performance</dt><dd className="font-semibold">{device.performanceScore}/100</dd></div>
+        <div><dt className="text-sm text-muted-foreground">Estimated life left</dt><dd className="font-semibold">{device.eolPrediction}</dd></div>
+      </dl>
+      <RecyclingAction device={device} onRecorded={onRecorded} />
+    </li>
+  )
 }
 
 export default function EcoCoinDashboard() {
   const router = useRouter()
-  const [currentUser, setCurrentUser] = useState<User | null>(null)
-  const [dashboardData, setDashboardData] = useState<DashboardData | null>(null)
-  const [notifications, setNotifications] = useState<NotificationType[]>([])
-  const [loading, setLoading] = useState(true)
-  const [activeTab, setActiveTab] = useState("dashboard")
-  const [registerDeviceOpen, setRegisterDeviceOpen] = useState(false)
-  const [rewards, setRewards] = useState<Reward[]>([])
-  const [rewardsError, setRewardsError] = useState("")
-  const [pendingRedemption, setPendingRedemption] = useState<PendingRedemption | null>(null)
-  const [redeeming, setRedeeming] = useState(false)
-  const [recycling, setRecycling] = useState<string | null>(null)
-  const [authError, setAuthError] = useState("")
-  const [intentError, setIntentError] = useState("")
-  const redeemLock = useRef(false)
-  const recycleLock = useRef(false)
-
+  const [initial, setInitial] = useState<DashboardData | null>(null)
+  const [error, setError] = useState("")
   useEffect(() => {
     let active = true
-    authApi.session().then((response) => {
+    dashboardApi.getData().then(response => {
       if (!active) return
-      if (response.success && response.data) {
-        setCurrentUser(response.data)
-        try {
-          const pending = restoreRedemption(`ecocoin_redemption:${response.data._id}`)
-          if (pending) setPendingRedemption(pending)
-        } catch {
-          setIntentError("Pending redemption could not be restored. Enable browser storage or contact support before redeeming.")
-        }
-      } else if (response.status === 401) {
-        router.replace('/login')
-      } else {
-        setAuthError(response.error || "Unable to check your session")
-      }
+      if (response.success && response.data) setInitial(response.data)
+      else if (response.status === 401) router.replace("/login")
+      else setError(response.error || "Unable to load your account.")
     })
     return () => { active = false }
   }, [router])
 
+  if (error) return <AccountError message={error} />
+  if (!initial) return (
+    <main className="grid min-h-dvh place-content-center justify-items-center gap-3 text-primary" role="status">
+      <Loader2 className="size-6 animate-spin" aria-hidden />Loading devices…
+    </main>
+  )
+  return <OwnerDashboard key={initial.user._id} initial={initial} />
+}
+
+function AccountError({ message }: { message: string }) {
+  return (
+    <main className="grid min-h-dvh place-content-center justify-items-center gap-4 p-5">
+      <p role="alert">{message}</p>
+      <Button onClick={() => window.location.reload()}>Reload account</Button>
+    </main>
+  )
+}
+
+function OwnerDashboard({ initial }: { initial: DashboardData }) {
+  const [dashboardData, setDashboardData] = useState(initial)
+  const { user, devices, recycledDevices, recentTransactions, hasOlderTransactions, earnings } = dashboardData
+  const ownerId = initial.user._id
+  const storageKey = `ecocoin_redemption:${ownerId}`
+  const [notifications, setNotifications] = useState<NotificationType[] | null>(null)
+  const [activeTab, setActiveTab] = useState("devices")
+  const [showAlerts, setShowAlerts] = useState(false)
+  const [dismissing, setDismissing] = useState<string | null>(null)
+  const [notificationsError, setNotificationsError] = useState("")
+  const [dashboardError, setDashboardError] = useState("")
+  const [loadingHistory, setLoadingHistory] = useState(false)
+  const [historyError, setHistoryError] = useState("")
+  const [confirmation, setConfirmation] = useState("")
+  const refreshId = useRef(0)
+  const alertsRequest = useRef(0)
+  const historyTab = useRef<HTMLButtonElement>(null)
+  const [rewards, setRewards] = useState<Reward[] | null>(null)
+  const [rewardsError, setRewardsError] = useState("")
+  const [pendingRedemption, setPendingRedemption] = useState<PendingRedemption | null>(null)
+  const [redeeming, setRedeeming] = useState(false)
+  const [intentError, setIntentError] = useState("")
+  const [redemptionError, setRedemptionError] = useState("")
+  const redeemLock = useRef(false)
+
+  useEffect(() => {
+    try {
+      setPendingRedemption(restoreRedemption(storageKey))
+    } catch {
+      setIntentError("Pending redemption could not be restored. Enable browser storage or contact support before redeeming.")
+    }
+  }, [storageKey])
 
   const fetchDashboardData = useCallback(async () => {
-    try {
-      const response = await dashboardApi.getData()
-      if (response.success && response.data) {
-        setDashboardData(response.data)
-      } else {
-        toast.error(response.error || "Failed to load dashboard data")
-      }
-    } catch (error: unknown) {
-      toast.error("Error loading dashboard")
-      console.error(error)
-    } finally {
-      setLoading(false)
+    const request = ++refreshId.current
+    const response = await dashboardApi.getData()
+    if (request !== refreshId.current) return
+    if (response.success && response.data?.user._id === ownerId) {
+      setDashboardData(response.data)
+      setDashboardError("")
+      setHistoryError("")
+    } else {
+      setDashboardError(response.error || "Your account changed. Reload to see your current devices.")
     }
-  }, [])
+  }, [ownerId])
+
+  async function loadOlder() {
+    const before = recentTransactions.at(-1)?._id
+    if (!before || loadingHistory) return
+    const request = refreshId.current
+    setLoadingHistory(true)
+    setHistoryError("")
+    const response = await transactionApi.older(ownerId, before)
+    setLoadingHistory(false)
+    if (request !== refreshId.current) return
+    const { data, hasMore } = response
+    if (!response.success || !data || typeof hasMore !== "boolean" || data.some(row => row.userId !== ownerId)) {
+      setHistoryError(response.error || "Couldn’t load older entries. Reload to refresh your history.")
+      return
+    }
+    setDashboardData(current => current.recentTransactions !== recentTransactions ? current : {
+      ...current, recentTransactions: [...recentTransactions, ...data], hasOlderTransactions: hasMore,
+    })
+  }
 
   const fetchNotifications = useCallback(async () => {
-    try {
-      const response = await notificationApi.list(false)
-      if (response.success && response.data) {
-        setNotifications(response.data)
-      }
-    } catch (error) {
-      console.error("Error loading notifications:", error)
-    }
-  }, [])
+    const request = ++alertsRequest.current
+    const response = await notificationApi.unread()
+    if (request !== alertsRequest.current) return
+    if (response.success && response.data) {
+      setNotifications(response.data.filter(item => item.userId === ownerId))
+      setNotificationsError("")
+    } else setNotificationsError(response.error || "Couldn’t load device alerts.")
+  }, [ownerId])
 
   const fetchRewards = useCallback(async () => {
     const response = await rewardApi.list()
     if (response.success && response.data) {
       setRewards(response.data)
       setRewardsError("")
-    } else setRewardsError(response.error || "Unable to load rewards")
+    } else {
+      setRewards(null)
+      setRewardsError(response.error || "Unable to load rewards")
+    }
   }, [])
 
   useEffect(() => {
-    if (currentUser) {
-      void fetchDashboardData()
-      void fetchNotifications()
-      void fetchRewards()
-    }
-  }, [currentUser, fetchDashboardData, fetchNotifications, fetchRewards])
+    void fetchNotifications()
+    void fetchRewards()
+  }, [fetchNotifications, fetchRewards])
 
-  const handleRedeem = async (rewardId: string) => {
-    if (!currentUser || redeemLock.current) return
+  const handleRedeem = async (offer?: Reward) => {
+    if (redeemLock.current) return
     redeemLock.current = true
     setRedeeming(true)
+    setRedemptionError("")
     try {
-      const storageKey = `ecocoin_redemption:${currentUser._id}`
-      // Persist before sending. Reloads and unknown server outcomes must reuse this intent.
-      const intent = restoreRedemption(storageKey) ?? { rewardId, key: crypto.randomUUID() }
-      localStorage.setItem(storageKey, JSON.stringify(intent))
-      setPendingRedemption(intent)
-      const response = await rewardApi.redeem(intent.rewardId, intent.key)
-      if (response.success && response.data) {
-        localStorage.removeItem(storageKey)
-        setPendingRedemption(null)
-        toast.success(`Redeemed ${response.data.reward.title}. Balance: ${response.data.newBalance} Eco-Coins`)
-        void fetchDashboardData()
-      } else {
-        if (!response.uncertain && (response.status === 400 || response.status === 404)) {
-          localStorage.removeItem(storageKey)
-          setPendingRedemption(null)
-          toast.error(response.error || "Redemption rejected")
-        } else {
-          toast.error(`${response.error || "Redemption not confirmed"} Retry the pending redemption to confirm its outcome.`)
-        }
+      // Coordinate the reservation, request and cleanup across same-origin tabs.
+      if (!navigator.locks) {
+        setRedemptionError("This browser cannot safely coordinate redemptions across tabs. Use a current browser to start or retry a redemption.")
+        return
       }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Browser storage unavailable; no new request was sent.")
+      const attempt = await redeemWithinReservation(storageKey, ownerId, pendingRedemption, setPendingRedemption, offer)
+      if (attempt.reservation.kind === "review") {
+        setPendingRedemption(attempt.reservation.intent)
+        return
+      }
+      if (attempt.reservation.kind === "busy") {
+        setPendingRedemption(attempt.reservation.intent)
+        setRedemptionError("Another tab is checking this saved request. Wait a moment, then retry if it remains pending.")
+        return
+      }
+      if (attempt.reservation.kind === "cleared") {
+        setPendingRedemption(null)
+        await fetchDashboardData()
+        showHistory("The saved request was cleared in another tab. Check your recent receipts.")
+        return
+      }
+      const response = attempt.response
+      if (!response) throw new Error("Redemption attempt did not return a response")
+      if (response.uncertain) return
+      if (!response.success && response.status !== 400 && response.status !== 404 && response.status !== 412) {
+        setRedemptionError(response.error || "Redemption could not be confirmed.")
+        return
+      }
+      if (response.success && response.data) {
+        const { reward, idempotent } = response.data
+        await fetchDashboardData()
+        showHistory(idempotent ? `Receipt restored for ${reward.title}. No additional points were deducted.` : `Redemption confirmed for ${reward.title}.`)
+      } else {
+        await Promise.all([fetchDashboardData(), fetchRewards()])
+        setRedemptionError(response.error || "Redemption rejected.")
+      }
+    } catch {
+      setIntentError("Can’t access the saved request. Check History and restore browser storage before redeeming again.")
     } finally {
       redeemLock.current = false
       setRedeeming(false)
     }
   }
 
-  const handleRecycleAccept = async (deviceId: string) => {
-    if (!currentUser || recycleLock.current) return
-    recycleLock.current = true
-    setRecycling(deviceId)
-    try {
-      const response = await deviceApi.recycle(deviceId)
-      if (response.success && response.data) {
-        toast.success(`Recycling recorded. Earned ${response.data.coinsAwarded} Eco-Coins`)
-        void fetchDashboardData()
-        void fetchNotifications()
-      } else toast.error(response.error || "Failed to record recycling")
-    } finally {
-      recycleLock.current = false
-      setRecycling(null)
-    }
+  async function dismiss(id: string) {
+    setDismissing(id)
+    setNotificationsError("")
+    const response = await notificationApi.markAsRead(id)
+    setDismissing(null)
+    if (response.success) setNotifications(items => items?.filter(item => item._id !== id) ?? null)
+    else setNotificationsError(response.error || "Couldn’t dismiss this alert.")
   }
 
-  const handleSnoozeNotification = async (notificationId: string) => {
-    const response = await notificationApi.markAsRead(notificationId)
-    if (response.success) {
-      toast.success("Notification dismissed")
-      void fetchNotifications()
-    } else toast.error(response.error || "Unable to dismiss notification")
+  function selectTab(tab: string) {
+    if (tab !== "history") setConfirmation("")
+    setActiveTab(tab)
   }
 
-  const handleLogout = async () => {
-    const response = await authApi.logout()
-    if (response.success) router.replace('/login')
-    else toast.error(response.error || "Logout failed. Please retry.")
+  function showHistory(message = "") {
+    setConfirmation(message)
+    setActiveTab("history")
+    historyTab.current?.focus()
   }
 
-  const handleRegistrationSuccess = useCallback(() => {
-    void fetchDashboardData()
-    toast.success("Device registered successfully! Your dashboard has been updated.")
-  }, [fetchDashboardData])
-
-  // Show loading while checking auth
-  if (authError) return (
-    <div className="min-h-screen flex flex-col items-center justify-center gap-4 p-4">
-      <p role="alert">{authError}</p>
-      <Button onClick={() => window.location.reload()}>Retry session check</Button>
-    </div>
-  )
-  if (!currentUser) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="flex flex-col items-center space-y-4">
-          <Loader2 className="h-8 w-8 animate-spin text-primary" />
-          <p className="text-muted-foreground">Checking authentication...</p>
-        </div>
-      </div>
-    )
+  async function onRecorded(message: string) {
+    void fetchNotifications()
+    await fetchDashboardData()
+    showHistory(message)
   }
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="flex flex-col items-center space-y-4">
-          <Loader2 className="h-8 w-8 animate-spin text-primary" />
-          <p className="text-muted-foreground">Loading dashboard...</p>
-        </div>
-      </div>
-    )
-  }
-
-  if (!dashboardData) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <Card className="max-w-md">
-          <CardHeader>
-            <CardTitle>Error Loading Dashboard</CardTitle>
-            <CardDescription>
-              Unable to load your dashboard. Please retry or contact the operator if this continues.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button onClick={() => window.location.reload()} className="mt-4 w-full">
-              Retry
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
-    )
-  }
-
-  const { user, devices, earnings } = dashboardData
+  if (dashboardError) return <AccountError message={dashboardError} />
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Header */}
-      <header className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-50">
-        <div className="container mx-auto px-4 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-3">
-              <div className="bg-primary rounded-lg p-2">
-                <Leaf className="h-6 w-6 text-primary-foreground" />
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold font-serif text-primary">Eco-Coin</h1>
-                <p className="text-sm text-muted-foreground">Device Recycling Rewards</p>
-              </div>
-            </div>
-            <div className="flex items-center space-x-4">
-              <div className="flex items-center space-x-2 bg-accent/10 px-3 py-2 rounded-lg">
-                <Coins className="h-5 w-5 text-accent" />
-                <span className="font-semibold text-accent">{user.totalEcoCoins}</span>
-                <span className="text-sm text-muted-foreground">Eco-Coins</span>
-              </div>
-              <Button variant="ghost" size="icon" className="relative" aria-label="Show notifications" onClick={() => { setActiveTab("dashboard"); document.getElementById("notifications")?.scrollIntoView() }}>
-                <Bell className="h-5 w-5" />
-                {notifications.length > 0 && (
-                  <span className="absolute top-0 right-0 h-2 w-2 bg-destructive rounded-full" />
-                )}
-              </Button>
-              <Avatar>
-                <AvatarImage src={user.avatar} />
-                <AvatarFallback>{user.name.substring(0, 2).toUpperCase()}</AvatarFallback>
-              </Avatar>
-              <Button variant="ghost" size="icon" onClick={handleLogout} title="Logout">
-                <LogOut className="h-5 w-5" />
-              </Button>
-            </div>
+    <div className="min-h-dvh [overflow-wrap:anywhere]">
+      <header className="border-b bg-card">
+        <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-5 py-4 sm:px-8">
+          <Brand />
+          <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+            <Button variant="ghost" className="hidden h-11 text-base text-primary sm:inline-flex" onClick={() => showHistory()}>
+              <Coins aria-hidden />{user.totalEcoCoins} Eco-Coins
+            </Button>
+            <Button variant="ghost" size="icon" className="relative size-11" aria-label="Show notifications" onClick={() => { selectTab("devices"); setShowAlerts(true) }}>
+              <Bell className="size-5" aria-hidden />
+              {(!!notifications?.length || notificationsError) && <span className="absolute top-2 right-2 size-2 rounded-full bg-destructive" />}
+            </Button>
+            <AccountSettings user={user} onRecoveryChange={recovery => setDashboardData(current => ({ ...current, user: { ...current.user, recovery } }))} />
           </div>
+          <div className="col-span-2 flex justify-between gap-3 text-sm sm:hidden"><span className="truncate">{user.name}</span><span className="shrink-0 font-semibold text-primary">{user.totalEcoCoins} Eco-Coins</span></div>
         </div>
       </header>
-
-      <div className="container mx-auto px-4 py-8">
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList className="grid w-full grid-cols-4">
-            <TabsTrigger value="dashboard">Dashboard</TabsTrigger>
-            <TabsTrigger value="devices">My Devices</TabsTrigger>
-            <TabsTrigger value="rewards">Rewards</TabsTrigger>
-            <TabsTrigger value="recycle">Recycle</TabsTrigger>
+      <main className="mx-auto max-w-5xl px-5 pb-16 sm:px-8">
+        <Tabs value={activeTab} onValueChange={selectTab} className="gap-8 sm:gap-10">
+          <TabsList aria-label="Account" className="h-14 w-full justify-start gap-5 rounded-none border-b bg-transparent p-0 sm:gap-8 [&>button]:flex-none [&>button]:rounded-none [&>button]:border-0 [&>button]:border-b-2 [&>button]:px-0 [&>button]:text-base [&>button]:text-muted-foreground [&>button[data-state=active]]:border-primary [&>button[data-state=active]]:text-primary [&>button[data-state=active]]:shadow-none">
+            <TabsTrigger value="devices">Devices</TabsTrigger>
+            <TabsTrigger value="history" ref={historyTab}>History</TabsTrigger>
+            <TabsTrigger value="rewards">Rewards{pendingRedemption && <span className="size-2 rounded-full bg-amber-700"><span className="sr-only"> pending</span></span>}</TabsTrigger>
           </TabsList>
-
-          <TabsContent value="dashboard" className="space-y-6">
-            {/* Stats Overview */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">Total Devices</CardTitle>
-                  <Smartphone className="h-4 w-4 text-muted-foreground" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold">{devices.length}</div>
-                  <p className="text-xs text-muted-foreground">Active devices</p>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">Eco-Coin Balance</CardTitle>
-                  <Coins className="h-4 w-4 text-accent" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold text-accent">{user.totalEcoCoins}</div>
-                  <p className="text-xs text-muted-foreground">+{earnings.thisMonth} this month</p>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">Devices Recycled</CardTitle>
-                  <Recycle className="h-4 w-4 text-primary" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold">{user.devicesRecycled}</div>
-                  <p className="text-xs text-muted-foreground">Lifetime total</p>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">Estimated CO₂ Savings</CardTitle>
-                  <Leaf className="h-4 w-4 text-primary" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold">{user.co2Saved}kg</div>
-                  <p className="text-xs text-muted-foreground">Recorded estimate, not measured impact</p>
-                </CardContent>
-              </Card>
+          <TabsContent value="devices">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <h1 className="font-serif text-3xl font-bold tracking-tight max-[360px]:text-2xl sm:text-4xl">My devices</h1>
+              <RegisterDevice ownerId={ownerId} onSuccess={fetchDashboardData} />
             </div>
-
-            {/* Critical Alerts */}
-            {notifications.length > 0 && (
-              <div id="notifications" className="space-y-4">
-                <h2 className="text-xl font-semibold font-serif">Device Alerts</h2>
-                {notifications.map((notification) => (
-                  <Alert
-                    key={notification._id}
-                    className={
-                      notification.type === "critical" ? "border-destructive" : "border-secondary"
-                    }
-                  >
-                    <AlertTriangle className="h-4 w-4" />
-                    <AlertDescription className="flex items-center justify-between">
-                      <div>
-                        <strong>{notification.deviceName}</strong> - {notification.message}
-                        <div className="text-sm text-muted-foreground mt-1">
-                          {new Date(notification.timestamp).toLocaleString()}
-                        </div>
-                      </div>
-                      <div className="flex items-center space-x-2">
-                        <Badge variant="secondary" className="bg-accent/10 text-accent">
-                          +{notification.ecoCoins} Eco-Coins
-                        </Badge>
-                        {notification.type === "critical" && (
-                          <div className="flex space-x-2">
-                            <Button
-                              size="sm"
-                              onClick={() => handleRecycleAccept(notification.deviceId)}
-                              disabled={recycling !== null}
-                            >
-                              Record Recycling
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => handleSnoozeNotification(notification._id)}
-                            >
-                              Dismiss
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    </AlertDescription>
-                  </Alert>
+            {(showAlerts || !!notifications?.length || notificationsError) && (
+              <section aria-label="Device alerts" className="mt-6 rounded-xl bg-card px-5 py-3">
+                <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">Device alerts</h2>
+                  {!notifications?.length && !notificationsError && <Button variant="link" className="h-11" onClick={() => setShowAlerts(false)}>Close</Button>}
+                </div>
+                {notificationsError ? <div role="alert">{notificationsError}<Button variant="link" onClick={fetchNotifications}>Retry</Button></div> : !notifications?.length && <p role="status">{notifications ? "No unread alerts." : "Loading alerts…"}</p>}
+                {notifications?.map(item => (
+                  <div key={item._id} className="flex flex-wrap items-center justify-between gap-3 border-t py-3">
+                    <div><p><strong>{item.deviceName}</strong> · {item.message}</p><p className="text-sm text-muted-foreground">{formatDate(item.timestamp)} · {item.ecoCoins} Eco-Coins</p></div>
+                    <Button variant="outline" className="h-11" disabled={!!dismissing} onClick={() => dismiss(item._id)}>{dismissing === item._id ? "Dismissing…" : "Dismiss"}</Button>
+                  </div>
                 ))}
+              </section>
+            )}
+            {devices.length ? (
+              <>
+                <p className="mt-3 max-w-prose text-muted-foreground">{devices.length} active · Health and performance start at 100 until the device reports them. Lifespan is an estimate.</p>
+                <ul className="mt-6 divide-y border-y">{devices.map(device => <DeviceRow key={device._id} device={device} onRecorded={onRecorded} />)}</ul>
+              </>
+            ) : (
+              <div className="mt-7 flex flex-col gap-5 rounded-xl bg-card p-6 sm:flex-row sm:items-center sm:gap-7 sm:p-10">
+                {recycledDevices.length ? <CheckCircle className="size-12 shrink-0 text-primary" aria-hidden /> : <ScanLine className="size-12 shrink-0 text-primary" aria-hidden />}
+                <div>
+                  <h2 className="text-xl font-semibold">{recycledDevices.length ? "No active devices" : "Start with a manufacturer code"}</h2>
+                  {recycledDevices.length ? <Button variant="link" className="h-11 px-0 text-base" onClick={() => showHistory()}>View recycling history</Button> :
+                    <p className="mt-1 max-w-prose text-muted-foreground">Choose Add device to enter the code or scan its QR. You’ll see the device’s condition here and the points you earned in History.</p>}
+                </div>
               </div>
             )}
-
-            {/* Device Health Overview */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="font-serif">Device Health Monitoring</CardTitle>
-                  <CardDescription>Reported health and estimated remaining life; refresh to update</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {devices.map((device) => (
-                    <div
-                      key={device._id}
-                      className="flex items-center justify-between p-3 border rounded-lg"
-                    >
-                      <div className="flex items-center space-x-3">
-                        {getDeviceIcon(device.type)}
-                        <div>
-                          <p className="font-medium">{device.name}</p>
-                          <p className="text-sm text-muted-foreground">Health: {device.health}%</p>
-                        </div>
+          </TabsContent>
+          <TabsContent value="history">
+            <h1 className="font-serif text-3xl font-bold tracking-tight sm:text-4xl">History</h1>
+            {confirmation && <p role="status" className="mt-4 flex items-start gap-2 font-semibold text-primary">
+              <CheckCircle aria-hidden className="mt-0.5 size-5 shrink-0" />{confirmation}
+            </p>}
+            <div className="mt-8 grid gap-10 md:grid-cols-[3fr_2fr]">
+              <section>
+                <h2 className="text-xl font-semibold">Points and receipts</h2>
+                <p className="mt-1 text-muted-foreground">Balance · {user.totalEcoCoins} Eco-Coins</p>
+                <ul aria-label="Points history" className="mt-4 divide-y border-t tabular-nums">
+                  {recentTransactions.map(item => (
+                    <li key={item._id} className="grid grid-cols-[minmax(0,1fr)_max-content] items-start gap-4 py-4">
+                      <div className="min-w-0">
+                        <p>{item.description}</p>
+                        <p className="text-sm text-muted-foreground">{formatDate(item.timestamp)}</p>
+                        {item.type === "redeem" && item.status === "settled" && item.receiptHash && (
+                          <details className="mt-1 text-sm">
+                            <summary className="cursor-pointer py-2 font-semibold text-primary">View receipt</summary>
+                            <dl className="space-y-2 rounded-lg bg-card p-3">
+                              <div><dt>Transaction ID</dt><dd className="font-mono">{item._id}</dd></div>
+                              <div><dt>Receipt signature</dt><dd className="font-mono">{item.receiptHash}</dd></div>
+                            </dl>
+                          </details>
+                        )}
                       </div>
-                      <div className="text-right">
-                        <Badge variant={getStatusColor(device.status)}>{device.status}</Badge>
-                        <p className="text-sm text-muted-foreground mt-1">
-                          EOL: {device.eolPrediction}
-                        </p>
-                      </div>
-                    </div>
+                      {item.status === "pending" || item.status === "failed" ? <span className="capitalize">{item.status}</span> :
+                        <strong className={item.type === "redeem" || item.amount < 0 ? "" : "text-primary"}>{item.type === "redeem" || item.amount < 0 ? "−" : "+"}{Math.abs(item.amount)}</strong>}
+                    </li>
                   ))}
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle className="font-serif">Recent Transactions</CardTitle>
-                  <CardDescription>Recorded Eco-Coin credits and redemptions</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {dashboardData.recentTransactions.length === 0 && <p className="text-sm text-muted-foreground">No transactions yet.</p>}
-                  {dashboardData.recentTransactions.map((transaction) => (
-                    <div key={transaction._id} className="flex justify-between gap-4 border-b pb-3">
-                      <div className="min-w-0"><p className="break-words">{transaction.description}</p><p className="text-sm text-muted-foreground">{new Date(transaction.timestamp).toLocaleString()}</p></div>
-                      <span className="shrink-0">{transaction.type === "redeem" ? "−" : "+"}{Math.abs(transaction.amount)}</span>
-                    </div>
+                </ul>
+                {!recentTransactions.length && <p className="pt-4 text-muted-foreground">Add a device to earn your first points.</p>}
+                {historyError && <p role="alert" className="text-destructive">{historyError}</p>}
+                {hasOlderTransactions && <Button className="mt-3 h-11 w-full" variant="outline" disabled={loadingHistory} onClick={loadOlder}>
+                  {loadingHistory ? "Loading entries…" : "Load older entries"}
+                </Button>}
+                <p className="sr-only" role="status">Showing {recentTransactions.length} entries.</p>
+              </section>
+              <section>
+                <h2 className="text-xl font-semibold">Recycling records</h2>
+                <p className="mt-1 text-muted-foreground">{user.devicesRecycled} recorded · {user.co2Saved} kg estimated CO₂ savings</p>
+                <ul className="mt-4 divide-y border-t">
+                  {recycledDevices.map(device => (
+                    <li key={device._id} className="flex items-center gap-3 py-4">
+                      <Recycle className="size-5 shrink-0 text-primary" aria-hidden />
+                      <div>{device.name}<p className="text-sm text-muted-foreground">{device.recycledAt ? formatDate(device.recycledAt) : "Date unavailable"}</p></div>
+                    </li>
                   ))}
-                </CardContent>
-              </Card>
+                </ul>
+                {!recycledDevices.length && <p className="pt-4 text-muted-foreground">No recycling reports yet.</p>}
+                <p className="mt-4 text-sm text-muted-foreground">Each report adds an estimated 0.5 kg. Eco-Coin doesn’t measure emissions or verify recycling.</p>
+              </section>
             </div>
           </TabsContent>
-
-          <TabsContent value="devices" className="space-y-6">
-            {/* Register Device Button */}
-            <div className="flex justify-between items-center">
-              <div>
-                <h2 className="text-2xl font-bold font-serif">My Devices</h2>
-                <p className="text-muted-foreground">Manage and monitor your registered devices</p>
-              </div>
-              <Button onClick={() => setRegisterDeviceOpen(true)} className="gap-2">
-                <Plus className="h-4 w-4" />
-                Register New Device
-              </Button>
-            </div>
-
-            {devices.length === 0 && <p className="text-muted-foreground">No active devices. Register a manufacturer code to get started.</p>}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {devices.map((device) => (
-                <Card key={device._id} className="hover:shadow-lg transition-shadow">
-                  <CardHeader>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center space-x-2">
-                        {getDeviceIcon(device.type)}
-                        <CardTitle className="text-lg">{device.name}</CardTitle>
-                      </div>
-                      <Badge variant={getStatusColor(device.status)}>{device.status}</Badge>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div>
-                      <div className="flex justify-between text-sm mb-2">
-                        <span>Device Health</span>
-                        <span>{device.health}%</span>
-                      </div>
-                      <Progress value={device.health} className="h-2" />
-                    </div>
-                    {device.batteryHealth != null && (
-                      <div>
-                        <div className="flex justify-between text-sm mb-2">
-                          <span>Battery Health</span>
-                          <span>{device.batteryHealth}%</span>
-                        </div>
-                        <Progress value={device.batteryHealth} className="h-2" />
-                      </div>
-                    )}
-                    <div className="flex justify-between items-center pt-2">
-                      <span className="text-sm text-muted-foreground">EOL Prediction</span>
-                      <span className="font-medium">{device.eolPrediction}</span>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-sm text-muted-foreground">Reward Value</span>
-                      <div className="flex items-center space-x-1">
-                        <Coins className="h-4 w-4 text-accent" />
-                        <span className="font-medium text-accent">{device.ecoCoins}</span>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </TabsContent>
-
-          <TabsContent value="rewards" className="space-y-6">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="font-serif flex items-center space-x-2">
-                    <Wallet className="h-5 w-5" />
-                    <span>Eco-Coin Wallet</span>
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="text-center p-6 bg-accent/10 rounded-lg">
-                    <div className="text-4xl font-bold text-accent mb-2">
-                      {user.totalEcoCoins}
-                    </div>
-                    <p className="text-muted-foreground">Total Eco-Coins</p>
-                  </div>
-                  <div className="space-y-3">
-                    <div className="flex justify-between">
-                      <span>This Month</span>
-                      <span className="text-accent">+{earnings.thisMonth}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Last Month</span>
-                      <span className="text-accent">+{earnings.lastMonth}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>All Time</span>
-                      <span className="text-accent">{earnings.allTime}</span>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle className="font-serif">Redeem Rewards</CardTitle>
-                  <CardDescription>Exchange points for an active catalog offer. See each offer&apos;s fulfillment terms.</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {intentError && <p role="alert">{intentError}</p>}
-                  {rewardsError && <div role="alert"><p>{rewardsError}</p><Button variant="outline" onClick={fetchRewards}>Retry catalog</Button></div>}
-                  {pendingRedemption && <Alert><AlertDescription className="space-y-2"><p>A redemption is awaiting confirmation. Retry it before starting another; this will not charge twice.</p><Button onClick={() => handleRedeem(pendingRedemption.rewardId)} disabled={redeeming}>{redeeming ? "Confirming…" : "Retry pending redemption"}</Button></AlertDescription></Alert>}
-                  {!rewardsError && rewards.length === 0 && <p className="text-sm text-muted-foreground">No active rewards are available.</p>}
-                  {rewards.map((reward) => (
-                    <div key={reward._id} className="space-y-2 border-b pb-4">
-                      <h3 className="font-semibold break-words">{reward.title}</h3>
-                      <p className="text-sm text-muted-foreground break-words">{reward.description}</p>
-                      <p>{reward.costInCoins} Eco-Coins</p>
-                      <Button onClick={() => handleRedeem(reward._id)} disabled={redeeming || !!pendingRedemption || !!intentError || user.totalEcoCoins < reward.costInCoins}>Redeem {reward.title}</Button>
-                    </div>
+          <TabsContent value="rewards">
+            <h1 className="font-serif text-3xl font-bold tracking-tight sm:text-4xl">Rewards</h1>
+            <div className="mt-8 grid gap-10 md:grid-cols-[3fr_2fr]">
+              <section>
+                <h2 className="text-xl font-semibold">Evaluation offers</h2>
+                <p className="mt-1 text-muted-foreground">Redeeming deducts points and creates a receipt. No goods, discounts or donations are delivered.</p>
+                {(intentError || redemptionError) && <p className="mt-4 text-destructive" role="alert">{intentError || redemptionError}</p>}
+                {rewardsError && <div className="mt-4" role="alert">{rewardsError}<Button variant="link" onClick={fetchRewards}>Retry catalog</Button></div>}
+                {pendingRedemption && !intentError && <div className="mt-5 space-y-3 rounded-xl bg-card p-4" role="status">
+                  {redeeming ? <p>Confirming redemption…</p> : <>
+                    <p>{pendingRedemption.expectedCost === undefined
+                      ? "Check for a receipt from your earlier request. This check won’t spend points."
+                      : `Your ${pendingRedemption.expectedCost} Eco-Coin request is pending. Retry to finish it or recover your receipt. You’ll only be charged once.`}</p>
+                    <Button className="h-11" onClick={() => handleRedeem()}>{pendingRedemption.expectedCost === undefined ? "Check for receipt" : "Retry pending redemption"}</Button>
+                  </>}
+                </div>}
+                {!rewardsError && !rewards?.length && <p role="status" className="mt-6 text-muted-foreground">{rewards ? "No offers available." : "Loading offers…"}</p>}
+                <ul className="mt-5 divide-y border-t">
+                  {rewards?.map(reward => (
+                    <li key={reward._id} className="space-y-2 py-5">
+                      <h3 className="text-lg font-semibold">{reward.title}</h3>
+                      <p className="text-muted-foreground">{reward.description}</p>
+                      <Button className="mt-2 h-auto min-h-11 max-w-full whitespace-normal" aria-label={`Redeem ${reward.title} for ${reward.costInCoins} Eco-Coins`} onClick={() => handleRedeem(reward)} disabled={redeeming || !!pendingRedemption || !!intentError || user.totalEcoCoins < reward.costInCoins}>Redeem for {reward.costInCoins} Eco-Coins</Button>
+                    </li>
                   ))}
-                </CardContent>
-              </Card>
+                </ul>
+              </section>
+              <section>
+                <h2 className="text-xl font-semibold">Points earned</h2>
+                <dl className="mt-4 divide-y border-y tabular-nums [&>div]:flex [&>div]:justify-between [&>div]:gap-3 [&>div]:py-3 [&_dd]:font-semibold">
+                  <div><dt>This month</dt><dd>{earnings.thisMonth}</dd></div>
+                  <div><dt>Last month</dt><dd>{earnings.lastMonth}</dd></div>
+                  <div><dt>All time</dt><dd>{earnings.allTime}</dd></div>
+                </dl>
+                <Button variant="link" className="h-11 px-0 text-base" onClick={() => showHistory()}>View points history</Button>
+              </section>
             </div>
-          </TabsContent>
-
-          <TabsContent value="recycle" className="space-y-6">
-            <Card>
-              <CardHeader>
-                <CardTitle className="font-serif">Recycling Process</CardTitle>
-                <CardDescription>Step-by-step guide to recycle your devices</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  <div className="text-center space-y-3">
-                    <div className="bg-primary/10 rounded-full w-16 h-16 flex items-center justify-center mx-auto">
-                      <AlertTriangle className="h-8 w-8 text-primary" />
-                    </div>
-                    <h3 className="font-semibold">1. Review Device Health</h3>
-                    <p className="text-sm text-muted-foreground">
-                      Review reported device health and estimates before deciding
-                    </p>
-                  </div>
-                  <div className="text-center space-y-3">
-                    <div className="bg-accent/10 rounded-full w-16 h-16 flex items-center justify-center mx-auto">
-                      <CheckCircle className="h-8 w-8 text-accent" />
-                    </div>
-                    <h3 className="font-semibold">2. Accept Recycling</h3>
-                    <p className="text-sm text-muted-foreground">
-                      Record a critical device as recycled; this does not arrange collection
-                    </p>
-                  </div>
-                  <div className="text-center space-y-3">
-                    <div className="bg-secondary/50 rounded-full w-16 h-16 flex items-center justify-center mx-auto">
-                      <Coins className="h-8 w-8 text-primary" />
-                    </div>
-                    <h3 className="font-semibold">3. Earn Rewards</h3>
-                    <p className="text-sm text-muted-foreground">
-                      Receive Eco-Coins in your account after the recycling record is saved
-                    </p>
-                  </div>
-                </div>
-
-                <div className="border-t pt-6">
-                  <h3 className="font-semibold mb-4">Ready to Recycle</h3>
-                  <div className="space-y-3">
-                    {devices
-                      .filter((d) => d.status === "critical")
-                      .map((device) => (
-                        <div
-                          key={device._id}
-                          className="flex items-center justify-between p-4 border rounded-lg bg-destructive/5"
-                        >
-                          <div className="flex items-center space-x-3">
-                            {getDeviceIcon(device.type)}
-                            <div>
-                              <p className="font-medium">{device.name}</p>
-                              <p className="text-sm text-muted-foreground">
-                                Health: {device.health}% - Critical
-                              </p>
-                            </div>
-                          </div>
-                          <div className="flex items-center space-x-4">
-                            <div className="text-right">
-                              <p className="font-medium text-accent">+{device.ecoCoins} Eco-Coins</p>
-                              <p className="text-sm text-muted-foreground">Reward value</p>
-                            </div>
-                            <Button disabled={recycling !== null} onClick={() => handleRecycleAccept(device._id)}>
-                              {recycling === device._id ? "Recording…" : "Record Recycling"}
-                            </Button>
-                          </div>
-                        </div>
-                      ))}
-                    {devices.filter((d) => d.status === "critical").length === 0 && (
-                      <p className="text-center text-muted-foreground py-8">
-                        No devices ready for recycling at the moment
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
           </TabsContent>
         </Tabs>
-      </div>
-
-      {/* Register Device Dialog */}
-      {currentUser && (
-        <RegisterDevice
-          open={registerDeviceOpen}
-          onOpenChange={setRegisterDeviceOpen}
-          onSuccess={handleRegistrationSuccess}
-        />
-      )}
+      </main>
     </div>
   )
 }

@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { requireNamedDatabase } from '@/scripts/mongodb-uri';
 
 interface MongooseCache {
   conn: typeof mongoose | null;
@@ -21,6 +22,7 @@ async function connectDB(): Promise<typeof mongoose> {
   }
   if (cached.conn?.connection.readyState === 1) return cached.conn;
   if (!cached.promise) {
+    if (uri !== 'memory') requireNamedDatabase(uri);
     cached.promise = (async () => {
       let connectionUri = uri;
       try {

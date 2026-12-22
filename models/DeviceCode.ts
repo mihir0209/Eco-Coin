@@ -1,11 +1,16 @@
 import mongoose, { Document, Model } from 'mongoose';
+import { isDeviceCredit, type IDevice } from './Device';
+
+export function isDeviceCodeCredit(value: unknown): value is number {
+  return isDeviceCredit(value) && value <= 9999;
+}
 
 export interface IDeviceCode extends Document {
-  code: string; // Unique manufacturer code (8 chars + 4 digit eco coins)
-  deviceType: string; // laptop, smartphone, tablet, etc.
+  code: string; // Unique manufacturer code (8 characters and a 4-digit suffix)
+  deviceType: IDevice['type'];
   brand: string;
   deviceModel: string; // Renamed to avoid conflict with Document.model
-  ecoCoinsValue: number; // Last 4 digits of the code
+  ecoCoinsValue: number; // The stored award is independent of the code suffix.
   specifications: {
     storage?: string;
     ram?: string;
@@ -44,10 +49,10 @@ const DeviceCodeSchema = new mongoose.Schema<IDeviceCode>(
       required: true,
     },
     ecoCoinsValue: {
-      type: Number,
+      // As on Device, validate the original value without Mongoose number casting.
+      type: mongoose.Schema.Types.Mixed,
       required: true,
-      min: 0,
-      max: 9999,
+      validate: isDeviceCodeCredit,
     },
     specifications: {
       storage: String,

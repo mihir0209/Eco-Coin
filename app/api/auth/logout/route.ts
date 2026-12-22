@@ -1,11 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { revokeSession } from '@/lib/auth';
-import { apiError, assertSameOrigin } from '@/lib/http';
-export async function POST(request: NextRequest) {
-  try {
-    assertSameOrigin(request);
-    const response = NextResponse.json({ success: true, data: {} });
-    await revokeSession(request, response);
-    return response;
-  } catch (error) { return apiError(error); }
-}
+import { apiRoute, assertSameOrigin } from '@/lib/http';
+
+export const POST = apiRoute('/api/auth/logout', async request => {
+  assertSameOrigin(request);
+  const response = NextResponse.json({ success: true, data: {} });
+  await revokeSession(request, response);
+  return response;
+});

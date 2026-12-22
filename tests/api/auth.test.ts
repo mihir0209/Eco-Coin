@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import AuthAttempt from '@/models/AuthAttempt';
 import connectDB, { disconnectDB } from '@/lib/mongodb';
 import { POST as register } from '@/app/api/auth/register/route';
 import { POST as login } from '@/app/api/auth/login/route';
@@ -9,6 +10,7 @@ import Session from '@/models/Session';
 import { request, dummyPassword } from './helpers';
 import { verifyPassword } from '@/lib/password';
 import { SESSION_COOKIE } from '@/lib/auth';
+import { userSchema } from '@/lib/types';
 import { createHash } from 'crypto';
 describe('Authentication lifecycle', () => {
   const email = 'dummy-auth@example.test';
@@ -58,9 +60,29 @@ describe('Authentication lifecycle', () => {
     expect((await User.findById(inserted.insertedId).orFail()).password).toBeUndefined();
     expect((await login(request('/api/auth/login', '', 'POST', { email: legacyEmail, password: 'wrong-password' }))).status).toBe(401);
     expect((await User.collection.findOne({ _id: inserted.insertedId }))!.password).toBe(dummyPassword);
-    expect((await login(request('/api/auth/login', '', 'POST', { email: legacyEmail, password: dummyPassword }))).status).toBe(200);
+    const signedIn = await login(request('/api/auth/login', '', 'POST', { email: legacyEmail, password: dummyPassword }));
+    expect(signedIn.status).toBe(200);
+    expect(userSchema.parse((await signedIn.json()).data)).toMatchObject({ email: legacyEmail, recovery: 'off' });
     const migrated = (await User.collection.findOne({ _id: inserted.insertedId }))!;
     expect(migrated.password).toBeUndefined();
     expect(await verifyPassword(dummyPassword, migrated.passwordHash)).toBe(true);
+  });
+  it('shares the normalized attempt budget across clients and opens the next window before TTL cleanup', async () => {
+    const name = 'window@example.test';
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const attempt = (email: string) => login(request('/api/auth/login', '', 'POST', { email, password: dummyPassword }));
+    try {
+      const responses = await Promise.all(Array.from({ length: 12 }, (_, index) => attempt(index % 2 ? ` ${name.toUpperCase()} ` : name)));
+      expect(responses.filter(response => response.status === 401)).toHaveLength(10);
+      const limited = responses.filter(response => response.status === 429);
+      expect(limited).toHaveLength(2);
+      expect(Number(limited[0].headers.get('retry-after'))).toBeGreaterThan(0);
+      expect((await attempt('separate@example.test')).status).toBe(401);
+      clock.mockReturnValue(now + 300_000);
+      expect((await attempt(name)).status).toBe(401);
+      expect(JSON.stringify(await AuthAttempt.find().lean())).not.toContain(name);
+      expect((await AuthAttempt.collection.indexes()).some(index => index.expireAfterSeconds === 0)).toBe(true);
+    } finally { clock.mockRestore(); }
   });
 });

@@ -69,7 +69,7 @@ const TransactionSchema = new Schema<ITransaction>(
 );
 
 // Index for better query performance
-TransactionSchema.index({ userId: 1, timestamp: -1 });
+TransactionSchema.index({ userId: 1, timestamp: -1, _id: -1 });
 TransactionSchema.index({ type: 1 });
 TransactionSchema.index(
   { userId: 1, idempotencyKey: 1 },

@@ -2,6 +2,7 @@ import { Schema, model, models, type InferSchemaType, type Model } from 'mongoos
 const SessionSchema = new Schema({
   tokenHash: { type: String, required: true, unique: true, select: false },
   userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  sessionVersion: { type: Number, default: 0 },
   expiresAt: { type: Date, required: true },
 }, { timestamps: true });
 SessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });

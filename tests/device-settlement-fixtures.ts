@@ -59,7 +59,7 @@ export function rawSyncRequest(body: unknown, headers: Record<string, string> = 
 
 export async function ownerRequest(userId: string, path: string) {
   const response = NextResponse.json({});
-  await issueSession(userId, response);
+  await issueSession(await User.findById(userId).orFail(), response);
   const cookie = response.headers.get('set-cookie');
   if (!cookie) throw new Error('Session fixture did not receive a cookie');
   return new NextRequest(`http://localhost:3000${path}`, { headers: { cookie: cookie.split(';')[0] } });

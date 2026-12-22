@@ -1,4 +1,7 @@
 import { Schema, model, models, Document, type Model } from 'mongoose';
+import { isRewardCost } from '@/lib/reward-cost';
+
+export { isRewardCost };
 
 export interface IReward extends Document {
   title: string;
@@ -23,9 +26,10 @@ const RewardSchema = new Schema<IReward>(
       required: [true, 'Reward description is required'],
     },
     costInCoins: {
-      type: Number,
+      // Number casting can unwrap legacy BSON objects such as { _id: 25 }.
+      type: Schema.Types.Mixed,
       required: true,
-      min: 0,
+      validate: isRewardCost,
     },
     category: {
       type: String,

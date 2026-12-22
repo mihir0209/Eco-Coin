@@ -1,10 +1,11 @@
 'use strict';
 const mongoose = require('mongoose');
+const { DatabaseUriError, requireNamedDatabase } = require('./mongodb-uri');
+const { redemptionFilter, migrationIndexes, isGlobalIdempotencyIndex } = require('./indexes');
 class CommandError extends Error {}
 
 async function main() {
-  const uri = process.env.MONGODB_URI;
-  if (!uri || !/^mongodb(?:\+srv)?:\/\//.test(uri)) throw new CommandError('Set an explicit MONGODB_URI; this migration never starts or seeds another database');
+  const uri = requireNamedDatabase(process.env.MONGODB_URI);
   try {
     await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
     const db = mongoose.connection.db;
@@ -13,19 +14,22 @@ async function main() {
     const exists = await db.listCollections({ name: 'transactions' }, { nameOnly: true }).hasNext();
     if (!exists) await db.createCollection('transactions');
     const duplicate = await collection.aggregate([
-      { $match: { type: 'redeem', idempotencyKey: { $type: 'string' } } },
+      { $match: redemptionFilter },
       { $group: { _id: { userId: '$userId', key: '$idempotencyKey' }, count: { $sum: 1 } } },
       { $match: { count: { $gt: 1 } } }, { $limit: 1 },
     ]).hasNext();
     if (duplicate) throw new CommandError('Duplicate user/redemption keys require explicit reconciliation; migration made no record changes');
-    await collection.createIndex({ userId: 1, idempotencyKey: 1 }, {
-      name: 'user_redemption_idempotency', unique: true,
-      partialFilterExpression: { type: 'redeem', idempotencyKey: { $type: 'string' } },
-    });
-    for (const index of await collection.indexes()) {
-      if (index.unique && Object.keys(index.key).length === 1 && index.key.idempotencyKey === 1) await collection.dropIndex(index.name);
+    for (const [name, indexes] of Object.entries(migrationIndexes)) {
+      await db.collection(name).createIndexes(indexes);
     }
-    console.log('Redemption index migrated; all transactions and unrelated indexes preserved.');
+    for (const index of await collection.indexes()) {
+      if (isGlobalIdempotencyIndex(index)) await collection.dropIndex(index.name);
+    }
+    console.log('Redemption, history and expiry indexes ready. All transactions and unrelated indexes preserved.');
   } finally { await mongoose.disconnect(); }
 }
-main().catch(error => { console.error(error instanceof CommandError ? error.message : 'Index migration failed; check explicit database configuration and index definitions.'); process.exitCode = 1; });
+main().catch(error => {
+  console.error(error instanceof CommandError || error instanceof DatabaseUriError
+    ? error.message : 'Index migration failed; check explicit database configuration and index definitions.');
+  process.exitCode = 1;
+});

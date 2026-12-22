@@ -1,69 +1,22 @@
-# CLAUDE.md - Eco-Coin Project Instructions
+# Working on Eco-Coin
 
-## Project Overview
-**Eco-Coin** is a full-stack Next.js application for AI-driven electronic waste management, device health monitoring, and Eco-Coin rewards.
+Eco-Coin is a private evaluation app. Owners add devices, record recycling and spend points on evaluation offers. Describe health as reported, lifespan and CO₂ as estimates, recycling as self-reported and receipts as evidence of a points debit. The app has no collection or delivery service.
 
-## Tech Stack
-- **Framework**: Next.js 15.2.4 (App Router), React 19, TypeScript
-- **Styling**: Tailwind CSS 4, Radix UI (shadcn/ui), Lucide React
-- **Database**: MongoDB (via Mongoose 8.19.1)
-- **Local DB Solution**: `mongodb-memory-server` (100% offline support via embedded engine and persistent `./data/db`)
-- **Testing**: Vitest (`vitest.config.mjs`)
+## Get started
 
----
+Use Node.js 24 and `npm ci`. Follow [local setup](README.md#local-setup) for the database and receipt signing key. Run `npm run db` and `npm run dev` in separate terminals. The database command starts a persistent loopback replica set and may download MongoDB on first use.
 
-## Essential Commands
+The app uses the named database in `MONGODB_URI`. A connection failure stops the request. Only `MONGODB_URI=memory` in development or test starts a disposable database. [Demo seeding](README.md#optional-demo-fixtures) is explicit and inserts missing records only.
 
-### Installation & Environment
-```bash
-npm install --legacy-peer-deps
-```
-Configure `.env.local` (local defaults already present):
-```env
-MONGODB_URI=mongodb://127.0.0.1:27017/ecocoin
-NEXT_PUBLIC_API_URL=http://localhost:3000
-```
+## Keep these contracts
 
-### Development & Database
-```bash
-npm run db        # Start standalone persistent local MongoDB (saves to ./data/db)
-npm run seed      # Seed or reset database with initial demo data
-npm run dev       # Start Next.js development server on http://localhost:3000
-```
-*Note: If `npm run db` is not running, `lib/mongodb.ts` automatically boots an in-memory Mongo server and auto-seeds initial data.*
+- Use `@/` for project imports. The [code map](ONBOARDING.md#follow-a-request) covers the Next.js App Router, React components, TypeScript helpers and Mongoose models. Check [package.json](package.json) for dependency versions and commands.
+- Use the same-origin helpers in `lib/api.ts` and validate responses in `lib/types.ts`. Initialize the dashboard through `GET /api/dashboard`. Load the QR decoder when the scanner opens.
+- For browser writes, use `assertSameOrigin` and parse bounded JSON bodies with `lib/http.ts`. Resolve the account with `requireUser` or `requireAdmin` before accessing its records. These helpers connect to MongoDB. Use `connectDB()` directly for other database entry points. Return public fields and handle failures with `apiError`.
+- Preserve [session versions, single-use recovery and shared attempt limits](FOUNDATION.md#identity-and-sessions). Keep credentials, cookies, full requests, connection strings and receipt signatures out of logs.
+- Keep point movements in `lib/settlement.ts` and historical close-outs in `lib/retirement.ts`. Preserve the original owner, offer and retry key after an uncertain redemption. Preserve source records and committed results across migrations.
+- Sign the full version-1 device envelope using `signSyncEnvelope` in `lib/device_auth.ts`. Follow the [sync contract](FOUNDATION.md#device-credentials-and-synchronization) for time limits, exact retries and transaction boundaries. Historical signature helpers exist only to verify old records.
 
-### Build & Production
-```bash
-npm run build     # Compile and build Next.js production bundle
-npm run start     # Run Next.js production server
-```
+## Verify changes
 
-### Testing
-```bash
-npm test          # Run full test suite using Vitest (76 tests across 13 suites)
-npm run test:watch # Run Vitest in interactive watch mode
-```
-
----
-
-## Architecture & Conventions
-
-### Directory Layout
-- `app/` — Next.js App Router pages and `/api/*` route handlers (including `/api/sync`)
-- `components/` — UI components and dialogs (`components/ui/` for shadcn primitives)
-- `models/` — Mongoose schemas (`User.ts`, `Device.ts`, `DeviceCode.ts`, `Reward.ts`, `Transaction.ts`, `Notification.ts`, `AuditLedger.ts`)
-- `lib/` — Shared helpers (`mongodb.ts`, `device_auth.ts`, `audit_ledger.ts`, `api.ts`, `seed.ts`, `types.ts`, `utils.ts`)
-- `scripts/` — Local database daemon (`local-db.js`) and database seeders (`seed-db.js`)
-- `tests/` — Vitest unit and integration test suites
-
-### Coding Guidelines
-1. **Database Access**: Always invoke `await connectDB()` before executing Mongoose queries in route handlers.
-2. **API Routes**: Return consistent JSON responses:
-   - Success: `NextResponse.json({ success: true, data: ... }, { status: 200 | 201 })`
-   - Errors: `NextResponse.json({ error: 'Message' }, { status: 400 | 401 | 404 | 500 })`
-3. **Device Attestation**: Inbound device telemetry uses HMAC-SHA256 signatures over `(payload + timestamp + nonce)` with the device's secret key (`lib/device_auth.ts`). Unauthorized requests must be rejected with 401.
-4. **Anti-Replay Ledger**: Timestamp window is strictly ±300s. Nonces are recorded and validated against the `AuditLedger` cryptographic hash chain (`lib/audit_ledger.ts`).
-5. **Batch Offline Sync**: Devices upload queued offline events to `POST /api/sync`. Each event is processed idempotently by tracking event nonces in the ledger.
-6. **Mongoose Populates**: When using `.populate('modelName')`, ensure the referenced model is imported in the file to prevent Mongoose schema registration issues.
-7. **Device Code Format**: Manufacturer codes follow regex `/^[A-Z0-9]{8}-[0-9]{4}$/` (e.g., `APIP1301-2500`, `DELLXPS1-3500`, `LGNVMON2-0800`).
-8. **Path Aliasing**: Use `@/` for imports from project root (e.g. `import connectDB from '@/lib/mongodb'`).
+Run relevant Vitest files with `npm test -- tests/api/dashboard.test.ts` or use `npm run test:watch`. `npm test` discovers the full suite, including a disposable cold restore. Use [the release procedure](OPERATIONS.md#reproducible-local-gates) for type checking, lint, production build, HTTP and HTTPS browser checks. All smoke checks need a checkout without local Next.js environment files.

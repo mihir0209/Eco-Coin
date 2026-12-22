@@ -44,6 +44,27 @@ describe('Explicit database connector', () => {
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
+  it.each([
+    'mongodb://one.test:27017,two.test:27017/eco?replicaSet=rs0',
+    'mongodb+srv://cluster.example.test/eco?authSource=admin',
+    'mongodb://[::1]:27017/test',
+  ])('passes a named database unchanged: %s', async uri => {
+    vi.stubEnv('MONGODB_URI', uri);
+    await connectDB();
+    expect(mocks.driver.connect).toHaveBeenCalledWith(uri, expect.any(Object));
+  });
+
+  it.each([
+    'mongodb://localhost', 'mongodb+srv://cluster.example.test/?authSource=admin',
+    'mongodb://localhost/a/../b', 'mongodb://localhost/a%2Fb', 'mongodb://localhost/%20',
+    'mongodb://localhost/eco?dbName=other', 'mongodb://localhost/%zz', 'mongodb:///eco',
+  ])('rejects missing or ambiguous database names before connecting: %s', async uri => {
+    vi.stubEnv('MONGODB_URI', uri);
+    await expect(connectDB()).rejects.toThrow('explicit database name');
+    expect(mocks.driver.connect).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
   it('fails closed on a configured connection failure, without exposing its URI', async () => {
     mocks.driver.connect.mockRejectedValueOnce(new Error('mongodb://user:private@host/unavailable'));
     await expect(connectDB()).rejects.toThrow('Database connection failed');

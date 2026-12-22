@@ -70,7 +70,7 @@ describe('Mongoose Models Suite', () => {
     it('rejects invalid device types', async () => {
       const testUserId = new mongoose.Types.ObjectId();
       await expect(
-        Device.create({
+        new Device({
           userId: testUserId,
           name: 'Microwave',
           type: 'kitchen_appliance',
@@ -78,7 +78,7 @@ describe('Mongoose Models Suite', () => {
           eolPrediction: '1 year',
           ecoCoins: 100,
           performanceScore: 50,
-        })
+        }).save()
       ).rejects.toThrow();
     });
   });

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
 import connectDB, { disconnectDB } from '@/lib/mongodb';
 import User from '@/models/User';
@@ -78,6 +79,12 @@ describe('Retirement disposition and preserved evidence', () => {
     expect(settled.disposition.payouts[0].amount).toBe(85);
   });
 
+  it('keeps four-decimal principal when adding the legacy cent-denominated interest', async () => {
+    const doc = await stake(1.2345);
+    const result = await disposeRetiredRecord(input('StakePosition', doc, [{ userId: ownerId, amount: 1.3545 }]), administratorId);
+    expect(result.disposition.payouts[0].amount).toBe(1.3545);
+  });
+
   it('rejects stale snapshots and rolls back all credits when a beneficiary is missing', async () => {
     const doc = await stake();
     await retiredCollection('StakePosition').updateOne({ _id: doc._id }, { $set: { amount: 200 } });
@@ -92,7 +99,7 @@ describe('Retirement disposition and preserved evidence', () => {
   });
 
   it('refunds only remaining buy escrow and never refunds sell orders', async () => {
-    const fields = { userId: ownerId, status: 'partially_filled', escrowCoinsLocked: 101, unitsKwh: 10, filledKwh: 4, remainingKwh: 6 };
+    const fields = { userId: ownerId, status: 'partially_filled', escrowCoinsLocked: 100, unitsKwh: 10, filledKwh: 4, remainingKwh: 6 };
     const buy = await historical('EnergyOrder', { ...fields, side: 'buy' });
     await expect(disposeRetiredRecord(input('EnergyOrder', buy, [{ userId: ownerId, amount: 101 }]), administratorId)).rejects.toMatchObject({ status: 409 });
     expect((await disposeRetiredRecord(input('EnergyOrder', buy, [{ userId: ownerId, amount: 60 }]), administratorId)).idempotent).toBe(false);
@@ -101,13 +108,50 @@ describe('Retirement disposition and preserved evidence', () => {
     expect((await disposeRetiredRecord(input('EnergyOrder', sell, []), administratorId)).disposition.payouts).toHaveLength(0);
   });
 
+  it('holds fractional refunds for reconciliation, even when less than one point or near a whole point', async () => {
+    const before = (await User.findById(ownerId).orFail()).totalEcoCoins;
+    for (const [escrowCoinsLocked, amount] of [[101, 60], [1, 0], [100.0001, 60], [101, 60.6]]) {
+      const order = await historical('EnergyOrder', { userId: ownerId, side: 'buy', status: 'partially_filled', escrowCoinsLocked, unitsKwh: 10, remainingKwh: 6, filledKwh: 4 });
+      const body = input('EnergyOrder', order, amount ? [{ userId: ownerId, amount }] : []);
+      await expect(disposeRetiredRecord(body, administratorId)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/fractional/i) });
+      expect(await RetirementDisposition.countDocuments({ recordId: order._id })).toBe(0);
+      expect(await Transaction.countDocuments({ description: `Legacy disposition: EnergyOrder/${order._id}` })).toBe(0);
+      expect(await retiredCollection('EnergyOrder').findOne({ _id: order._id })).toEqual(order);
+    }
+    expect((await User.findById(ownerId).orFail()).totalEcoCoins).toBe(before);
+    const exact = await historical('EnergyOrder', { userId: ownerId, side: 'buy', status: 'partially_filled', escrowCoinsLocked: 90, unitsKwh: 0.3, remainingKwh: 0.1, filledKwh: 0.2 });
+    const body = input('EnergyOrder', exact, [{ userId: ownerId, amount: 30 }]);
+    await expect(disposeRetiredRecord({ ...body, payouts: [{ userId: ownerId, amount: 30.00000001 }] }, administratorId)).rejects.toMatchObject({ status: 409 });
+    await disposeRetiredRecord(body, administratorId);
+    expect((await disposeRetiredRecord(body, administratorId)).idempotent).toBe(true);
+    expect((await User.findById(ownerId).orFail()).totalEcoCoins).toBe(before + 30);
+  });
+
   it('requires vault reconciliation of every unreleased unit and forbids duplicate payees', async () => {
     const doc = await historical('EcoVault', { creatorId: administratorId, fundedEcoCoins: 100, investors: [{ investorId: ownerId, amount: 100 }], tranches: [{ released: true, amountEcoCoins: 20 }, { released: false, amountEcoCoins: 80 }] });
     await expect(disposeRetiredRecord(input('EcoVault', doc, [{ userId: ownerId, amount: 100 }]), administratorId)).rejects.toMatchObject({ status: 409 });
     await expect(disposeRetiredRecord(input('EcoVault', doc, [{ userId: ownerId, amount: 79 }]), administratorId)).rejects.toMatchObject({ status: 409 });
+    await expect(disposeRetiredRecord(input('EcoVault', doc, [{ userId: ownerId, amount: 80.00000001 }]), administratorId)).rejects.toMatchObject({ status: 409 });
     await expect(disposeRetiredRecord(input('EcoVault', doc, [{ userId: ownerId, amount: 40 }, { userId: ownerId, amount: 40 }]), administratorId)).rejects.toMatchObject({ status: 400 });
     const result = await disposeRetiredRecord(input('EcoVault', doc, [{ userId: ownerId, amount: 80 }]), administratorId);
     expect(result.disposition.payouts[0].amount).toBe(80);
+  });
+
+  it.each([60, 60.00000001])('returns the original journal for a committed %s refund without a new credit', async amount => {
+    const order = await historical('EnergyOrder', { userId: ownerId, side: 'buy', status: 'partially_filled', escrowCoinsLocked: 101, unitsKwh: 10, remainingKwh: 6, filledKwh: 4 });
+    const body = input('EnergyOrder', order, [{ userId: ownerId, amount }]);
+    // Reproduce a journal written before the precision and fractional refund checks.
+    const { evidence, reason, recordId, resource, snapshotHash } = body;
+    const requestHash = createHash('sha256').update(JSON.stringify({ evidence, payouts: [{ amount, userId: ownerId }], reason, recordId, resource, snapshotHash })).digest('hex');
+    const prior = await RetirementDisposition.create({ ...body, requestHash, administratorId, settledAt: new Date(),
+      payouts: [{ userId: ownerId, amount, transactionId: new mongoose.Types.ObjectId() }] });
+    const before = (await User.findById(ownerId).orFail()).totalEcoCoins;
+    const retry = await disposeRetiredRecord(body, administratorId);
+    expect(retry.idempotent).toBe(true);
+    expect(retry.disposition._id).toEqual(prior._id);
+    await expect(disposeRetiredRecord({ ...body, payouts: [{ userId: ownerId, amount: 60.6 }] }, administratorId)).rejects.toMatchObject({ status: 409 });
+    expect((await User.findById(ownerId).orFail()).totalEcoCoins).toBe(before);
+    expect(await RetirementDisposition.countDocuments({ recordId: order._id })).toBe(1);
   });
 
   it('does not turn nominal LP, bond or cross-chain records into core coins', async () => {

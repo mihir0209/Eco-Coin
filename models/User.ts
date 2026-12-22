@@ -6,6 +6,8 @@ export interface IUser extends Document {
   email: string;
   password?: string;
   passwordHash?: string;
+  recoveryCodeHash?: string;
+  sessionVersion: number;
   isAdmin: boolean;
   avatar?: string;
   totalEcoCoins: number;
@@ -39,6 +41,8 @@ const UserSchema = new Schema<IUser>(
       type: String,
       select: false,
     },
+    recoveryCodeHash: { type: String, select: false },
+    sessionVersion: { type: Number, default: 0 },
     isAdmin: {
       type: Boolean,
       default: false,

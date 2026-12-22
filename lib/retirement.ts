@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { z } from 'zod';
 import connectDB from '@/lib/mongodb';
 import { ApiError, objectId } from '@/lib/http';
+import { AMOUNT_ERROR, assessEnergyOrder, legacyOwner, tenThousandths } from '@/lib/retirement-math';
 import User from '@/models/User';
 import Transaction from '@/models/Transaction';
 import RetirementDisposition from '@/models/RetirementDisposition';
@@ -69,44 +70,41 @@ export const dispositionSchema = z.object({
 }).strict();
 type Payout = z.infer<typeof payoutSchema>;
 export type DispositionInput = z.infer<typeof dispositionSchema>;
-const legacyOwner = z.union([z.string().regex(/^[a-f0-9]{24}$/), z.instanceof(mongoose.Types.ObjectId)]).transform(String);
 const stakeSchema = z.object({ status: z.literal('active'), amount: z.number().finite().positive(), userId: legacyOwner, startDate: z.coerce.date(), maturityDate: z.coerce.date(), apyBase: z.number().finite().nonnegative(), carbonYieldMultiplier: z.number().finite().nonnegative() });
-const orderSchema = z.object({ status: z.enum(['open', 'partially_filled']), side: z.enum(['buy', 'sell']), userId: legacyOwner, escrowCoinsLocked: z.number().finite().nonnegative(), unitsKwh: z.number().finite().positive(), remainingKwh: z.number().finite().nonnegative(), filledKwh: z.number().finite().nonnegative() });
 const vaultSchema = z.object({ fundedEcoCoins: z.number().finite().nonnegative(), creatorId: legacyOwner, tranches: z.array(z.object({ released: z.boolean(), amountEcoCoins: z.number().finite().nonnegative() })), investors: z.array(z.object({ investorId: legacyOwner, amount: z.number().finite().nonnegative() })) });
-function units(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1e10 || Math.abs(value * 10000 - Math.round(value * 10000)) > 0.001) throw new ApiError(409, 'Amount must be finite, nonnegative and have at most four decimal places');
-  return Math.round(value * 10000);
+
+function units(value: number): number {
+  const result = tenThousandths(value);
+  if (result === null) throw new ApiError(409, AMOUNT_ERROR);
+  return result;
 }
+
 function capForRecord(resource: string, raw: unknown, payouts: Payout[], now: Date): void {
   const total = payouts.reduce((sum, payout) => sum + units(payout.amount), 0);
   if (resource === 'StakePosition') {
     const parsed = stakeSchema.safeParse(raw);
     if (!parsed.success) throw new ApiError(409, 'Only a valid active stake can be withdrawn; reconcile invalid legacy terms');
     const record = parsed.data;
-    const amount = units(record.amount) / 10000;
+    const principal = units(record.amount);
     const start = new Date(record.startDate).getTime(), maturity = new Date(record.maturityDate).getTime();
     if (!Number.isFinite(start) || !Number.isFinite(maturity) || maturity <= start || start > now.getTime()) throw new ApiError(409, 'Stake dates require reconciliation');
     const matured = now.getTime() >= maturity;
     const apy = record.apyBase * record.carbonYieldMultiplier;
     if (!Number.isFinite(apy) || apy < 0) throw new ApiError(409, 'Stake terms require reconciliation');
-    const accrued = Math.floor(amount * apy * ((maturity - start) / 86400000 / 365) * 100) / 100;
-    const expected = matured ? amount + accrued : amount - Math.floor(amount * 0.15 * 100) / 100;
-    if (payouts.length !== 1 || payouts[0].userId !== String(record.userId) || total !== units(expected)) throw new ApiError(409, 'Stake payout must match the persisted owner and maturity/early-withdrawal terms');
+    const cents = matured ? Math.floor(record.amount * apy * ((maturity - start) / 86400000 / 365) * 100)
+      : -Math.floor(record.amount * 0.15 * 100);
+    if (payouts.length !== 1 || payouts[0].userId !== String(record.userId) || total !== principal + cents * 100) throw new ApiError(409, 'Stake payout must match the persisted owner and maturity/early-withdrawal terms');
     return;
   }
   if (resource === 'EnergyOrder') {
-    const parsed = orderSchema.safeParse(raw);
-    if (!parsed.success) throw new ApiError(409, 'Order already closed or requires reconciliation');
-    const record = parsed.data;
-    if (record.side === 'sell') {
+    const refund = assessEnergyOrder(raw);
+    if ('message' in refund) throw new ApiError(409, refund.message);
+    if (refund.kind === 'sell') {
       if (total !== 0) throw new ApiError(409, 'Sell order has no core-balance escrow');
       return;
     }
-    const original = units(record.escrowCoinsLocked) / 10000;
-    if (!(record.unitsKwh > 0) || !(record.remainingKwh >= 0 && record.remainingKwh <= record.unitsKwh) || Math.abs(record.filledKwh + record.remainingKwh - record.unitsKwh) > 0.000001) throw new ApiError(409, 'Order quantities require reconciliation');
-    const expected = Math.floor(original * record.remainingKwh / record.unitsKwh);
-    if (expected === 0 && payouts.length === 0) return;
-    if (payouts.length !== 1 || payouts[0].userId !== String(record.userId) || total !== units(expected)) throw new ApiError(409, 'Refund must match persisted remaining escrow and owner; review prior trade/refund evidence');
+    if (refund.kind === 'zero' && payouts.length === 0) return;
+    if (payouts.length !== 1 || payouts[0].userId !== refund.userId || payouts[0].amount !== refund.amount) throw new ApiError(409, 'Refund must match persisted remaining escrow and owner. Review prior settlement evidence.');
     return;
   }
   if (resource === 'EcoVault') {
@@ -141,7 +139,7 @@ export async function disposeRetiredRecord(input: DispositionInput, administrato
   const seen = new Set<string>();
   for (const payout of input.payouts) {
     objectId(payout.userId);
-    if (units(payout.amount) <= 0 || seen.has(payout.userId)) throw new ApiError(400, 'Payouts must have positive amounts and unique beneficiaries');
+    if (seen.has(payout.userId)) throw new ApiError(400, 'Payouts must have unique beneficiaries');
     seen.add(payout.userId);
   }
   await connectDB();
@@ -161,7 +159,7 @@ export async function disposeRetiredRecord(input: DispositionInput, administrato
     capForRecord(input.resource, record, input.payouts, settledAt);
     const payouts = [];
     for (const payout of input.payouts) {
-      const user = await User.findByIdAndUpdate(payout.userId, { $inc: { totalEcoCoins: payout.amount } }, { session, new: true });
+      const user = await User.findByIdAndUpdate(payout.userId, { $inc: { totalEcoCoins: payout.amount } }, { session, returnDocument: 'after' });
       if (!user) throw new ApiError(409, 'Beneficiary missing; no settlement performed');
       const [transaction] = await Transaction.create([{
         userId: user._id, type: 'earn', amount: payout.amount,

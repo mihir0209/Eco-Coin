@@ -12,7 +12,7 @@ describe('Authenticated owner dashboard', () => {
     const user = await User.create({ name: 'Dashboard dummy', email: 'dashboard@example.test', password: dummyPassword, totalEcoCoins: 350, devicesOwned: 2, devicesRecycled: 1, co2Saved: 1.5 });
     const other = await User.create({ name: 'Other dashboard', email: 'dashboard-other@example.test', password: dummyPassword, totalEcoCoins: 999 });
     cookie = await sessionCookie(String(user._id)); otherId = String(other._id);
-    const fixture = { userId: user._id, type: 'smartphone', health: 90, eolPrediction: '18 months', ecoCoins: 100, performanceScore: 90 };
+    const fixture = { userId: user._id, type: 'smartphone' as const, health: 90, eolPrediction: '18 months', ecoCoins: 100, performanceScore: 90 };
     await Device.create([{ ...fixture, name: 'Active' }, { ...fixture, name: 'Recycled', isRecycled: true }]);
     await Transaction.create({ userId: user._id, type: 'earn', amount: 100, description: 'Dummy current month earnings', timestamp: new Date() });
     const lastMonth = new Date(); lastMonth.setDate(1); lastMonth.setMonth(lastMonth.getMonth() - 1);
@@ -22,6 +22,9 @@ describe('Authenticated owner dashboard', () => {
       { userId: user._id, type: 'earn', amount: 40, description: 'Previous month credit', timestamp: lastMonth },
       { userId: user._id, type: 'earn', amount: 30, description: 'Older credit', timestamp: older },
       { userId: user._id, type: 'redeem', amount: -20, description: 'Spending is not earnings', timestamp: older },
+      { userId: user._id, type: 'earn', amount: 70, status: 'pending', description: 'Pending entry' },
+      { userId: user._id, type: 'recycle', amount: 40, status: 'failed', description: 'Failed entry' },
+      { userId: user._id, type: 'earn', amount: 60, description: 'Legacy disposition: EnergyOrder/123', receiptHash: 'a'.repeat(64) },
       { userId: other._id, type: 'earn', amount: 999, description: 'Foreign credit', timestamp: new Date() },
     ]);
   });

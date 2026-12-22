@@ -3,19 +3,21 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import User, { type IUser } from '@/models/User';
 import Session from '@/models/Session';
-import type { IDevice } from '@/models/Device';
-import { ApiError } from '@/lib/http';
+import { isDeviceCredit, type IDevice } from '@/models/Device';
+import { ApiError, objectId, requestOrigin } from '@/lib/http';
+import { limitAuth } from '@/lib/auth-limits';
 import { hashPassword, verifyPassword } from '@/lib/password';
 export const SESSION_COOKIE = 'eco_session';
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export async function requireUser(request: NextRequest): Promise<IUser> {
+  requestOrigin(request);
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   if (!token || !/^[a-f0-9]{64}$/.test(token)) throw new ApiError(401, 'Authentication required');
   await connectDB();
   const session = await Session.findOne({ tokenHash: digest(token), expiresAt: { $gt: new Date() } });
-  const user = session && await User.findById(session.userId);
-  if (!user) throw new ApiError(401, 'Authentication required');
+  const user = session && await User.findById(session.userId).select('+recoveryCodeHash');
+  if (!session || !user || user.sessionVersion !== session.sessionVersion) throw new ApiError(401, 'Authentication required');
   return user;
 }
 export async function requireAdmin(request: NextRequest): Promise<IUser> {
@@ -25,13 +27,15 @@ export async function requireAdmin(request: NextRequest): Promise<IUser> {
 }
 export function publicUser(user: IUser) {
   return { _id: String(user._id), name: user.name, email: user.email, avatar: user.avatar,
+    recovery: user.isAdmin ? 'unavailable' : user.recoveryCodeHash ? 'enabled' : 'off',
     totalEcoCoins: user.totalEcoCoins, devicesOwned: user.devicesOwned,
     devicesRecycled: user.devicesRecycled, co2Saved: user.co2Saved,
     createdAt: user.createdAt, updatedAt: user.updatedAt };
 }
 export function publicDevice(device: IDevice) {
   return { _id: String(device._id), userId: String(device.userId), name: device.name, type: device.type,
-    health: device.health, eolPrediction: device.eolPrediction, ecoCoins: device.ecoCoins, status: device.status,
+    health: device.health, eolPrediction: device.eolPrediction,
+    ecoCoins: isDeviceCredit(device.ecoCoins) ? device.ecoCoins : null, status: device.status,
     lastCheck: device.lastCheck, batteryHealth: device.batteryHealth, performanceScore: device.performanceScore,
     isRecycled: device.isRecycled, recycledAt: device.recycledAt, createdAt: device.createdAt, updatedAt: device.updatedAt };
 }
@@ -47,11 +51,21 @@ export async function verifyUserPassword(user: IUser, password: string): Promise
   const current = await User.findById(user._id).select('+passwordHash');
   return !!current?.passwordHash && verifyPassword(password, current.passwordHash);
 }
-export async function issueSession(userId: string, response: NextResponse): Promise<void> {
+export function assertExpectedOwner(user: IUser, expectedOwnerId: unknown) {
+  if (objectId(expectedOwnerId).toLowerCase() !== String(user._id)) throw new ApiError(409, 'Account changed. Sign in to the original account and try again.');
+}
+export async function confirmPassword(owner: IUser, password: unknown) {
+  if (typeof password !== 'string' || !password || password.length > 1024) throw new ApiError(400, 'Current password required');
+  await limitAuth('confirm', String(owner._id));
+  const user = await User.findById(owner._id).select('+password +passwordHash');
+  if (!user || user.sessionVersion !== owner.sessionVersion || !await verifyUserPassword(user, password)) throw new ApiError(401, 'Check your current password and sign in again if needed.');
+}
+export async function issueSession(user: IUser, response: NextResponse): Promise<void> {
   await connectDB();
   const token = randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000);
-  await Session.create({ userId, tokenHash: digest(token), expiresAt });
+  // Use the version that was authenticated, even if another login or reset has since finished.
+  await Session.create({ userId: user._id, sessionVersion: user.sessionVersion, tokenHash: digest(token), expiresAt });
   response.cookies.set(SESSION_COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', maxAge: SESSION_TTL_SECONDS, expires: expiresAt });
   response.headers.set('Cache-Control', 'no-store');
 }
@@ -59,6 +73,9 @@ export async function revokeSession(request: NextRequest, response: NextResponse
   await connectDB();
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   if (token) await Session.deleteOne({ tokenHash: digest(token) });
+  clearSessionCookie(response);
+}
+export function clearSessionCookie(response: NextResponse) {
   response.cookies.set(SESSION_COOKIE, '', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', maxAge: 0 });
 }
 export function assertOwnerQuery(request: NextRequest, user: IUser): void {

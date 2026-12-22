@@ -1,5 +1,9 @@
 import mongoose, { Schema, model, models, Document, type Model } from 'mongoose';
 
+export function isDeviceCredit(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER;
+}
+
 export interface IDevice extends Document {
   userId: mongoose.Types.ObjectId;
   name: string;
@@ -48,9 +52,10 @@ const DeviceSchema = new Schema<IDevice>(
       required: true,
     },
     ecoCoins: {
-      type: Number,
+      // Keep the stored type for validation. Even Number with cast: false unwraps a numeric _id.
+      type: Schema.Types.Mixed,
       required: true,
-      min: 0,
+      validate: isDeviceCredit,
     },
     status: {
       type: String,
