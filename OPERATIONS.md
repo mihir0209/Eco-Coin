@@ -2,7 +2,7 @@
 
 ## Release boundary
 
-Use this runbook for a private evaluation. [Foundation](FOUNDATION.md#current-to-target-gap-register) tracks the business and deployment decisions that remain open for a public service. The local checks use disposable data and do not publish anything.
+Use this runbook for the evaluation app, including its owner-approved Vercel production deployment. A provider's Production label does not establish readiness for valuable rewards or a public service. [Foundation](FOUNDATION.md#current-to-target-gap-register) tracks those remaining business and operational decisions. The local checks use disposable data and do not publish anything.
 
 ## Reproducible local gates
 
@@ -33,14 +33,33 @@ The first run may download npm packages, MongoDB and Chromium. The production bu
 | `npm run db:reconcile` | Reads one consistent database snapshot and prints counts only for balance classes, invalid reward prices and historical buy-order dispositions. It never writes or recommends an automatic adjustment. |
 | `npm run db:checkpoint -- capture <new-file>` / `verify <file>` | Captures collection names, counts and separate raw-BSON document/index digests without record contents. Verification reports only the number of changed collections. The checkpoint file must be new for capture and stored separately from the backup. |
 | `npm run ops:preflight` | After migration, checks the exact HTTPS origin, signing-key length, named database, real transaction read and only the indexes owned by `db:migrate`. It is read-only. |
+| `npm run ops:ingress` | Uses only `ECOCOIN_ORIGIN` for three credential-free HTTPS GETs. Requires HTML on `/login` and uncached authentication errors on the session and dashboard endpoints. Redirects fail instead of following a provider sign-in or a different host. |
 
 Each smoke check starts and stops its own processes. The HTTP and browser fixtures award 100 points at claim and recycling; the 50-point offer leaves 150 and one redemption entry. The restart drill uses the persistent demo's 100-point offer and leaves 100. In the browser run, the offer price changes before a click, an older pending request checks for a receipt without spending, and malformed device credit is shown as unavailable. Two same-owner tabs then retry a saved request while its rejection response is held; only one request may be submitted. When both tabs click a valid offer while its response is held, one saved intent must produce exactly one HTTP request and one debit. The browser loses that committed response, reloads, switches accounts and resets the original password before retrying. The retry must return the same receipt, the second account must stay at zero and the receipt must still open after 21 newer entries push it onto the third page.
 
 Operator rehearsal commands need access to a named, isolated replica set. They are not part of the no-credentials local release gates above. For example, after setting `MONGODB_URI` to the isolated restore URI in the process environment, run `npm run db:reconcile` for a read-only aggregate report or `npm run ops:preflight` after migration. Capture a checkpoint to a new file and verify it against the restored target with `npm run db:checkpoint -- capture <new-file>` and `npm run db:checkpoint -- verify <file>`. Do not put credentials on the command line, overwrite an existing checkpoint or store checkpoint metadata only alongside the backup.
 
-[GitHub Actions](.github/workflows/core.yml) uses read-only repository permissions, the npm cache and no application secrets. It runs on pull requests, pushes to `main` or the CI-only branch `chore/private-evaluation-hosted-ci`, and manual dispatch. The CI-only branch uses push-triggered checks of its head revision because the replacement history conflicts with remote `main`; do not merge the retired commits to obtain a PR merge ref. Confirm the hosted result on the exact published revision separately.
+[GitHub Actions](.github/workflows/core.yml) uses read-only repository permissions, the npm cache and no application secrets. It runs on pull requests, pushes to `main` or the CI-only branch `chore/private-evaluation-hosted-ci`, and manual dispatch. Hosted CI passed on `c4794bf02c814691965ee22bbe14c1566e8a7f30`, both [before](https://github.com/mihir0209/Eco-Coin/actions/runs/51093769375) and [after](https://github.com/mihir0209/Eco-Coin/actions/runs/51101596655) it became `main`. The preview-disabled CI branch remains available for release follow-up checks.
 
-Before any push, inspect connected deployment integrations. The [Vercel configuration](vercel.json) disables automatic deployments for this CI-only branch; other branches are unchanged. Publishing a draft PR can trigger previews even when no deployment was requested. Cancel or remove any unintended preview through the provider before treating the CI-only release boundary as satisfied.
+Before any push, inspect connected deployment integrations. The [Vercel configuration](vercel.json) disables automatic deployments for the CI-only branch; `main` retains the existing Vercel production integration. On 22 December 2026 the owner accepted the existing deployments and continuation on production. Do not cancel or remove them as part of this release follow-up. Do not treat an apparently unused deployment as an empty database.
+
+Vercel reported a completed Production deployment of `c4794bf` at [the deployment URL](https://eco-coin-bv8hkobhw-mihir0209s-projects.vercel.app). Anonymous HTTPS requests to `/`, `/login`, `/api/auth/session` and `/api/dashboard` redirected to the provider sign-in gate. This confirms the provider responded, not that Eco-Coin, its database or authenticated workflows passed acceptance. No production account or record was changed by these checks.
+
+## Deployed ingress check
+
+Set `ECOCOIN_ORIGIN` in the process environment to the operator-approved canonical HTTPS origin, with no path, query, credentials or trailing slash, then run:
+
+```sh
+npm run ops:ingress
+```
+
+Use a trusted Node.js 24 runtime without TLS-disabling settings or custom request preloads. The command does not load environment files, import application/database modules, accept credentials, send cookies, submit writes or follow redirects. It makes at most three fixed GETs, stops at the first failure, limits each request and body read to ten seconds, and caps each API body at 4 KiB. Output never includes the supplied origin, response bodies, redirect targets or raw network errors. Provider access logs and other incidental request effects may still occur.
+
+Passing means `/login` returned HTTP 200 HTML and both `/api/auth/session` and `/api/dashboard` returned the expected `401` authentication error with `Cache-Control: no-store`. HTML alone does not prove page identity or usability. The anonymous API handlers reject missing session cookies before connecting to MongoDB; a passing probe therefore does **not** establish database health, deployment version, authenticated workflows, write-origin handling, phone-camera support, monitoring or restore readiness.
+
+A provider-protected deployment fails this check. Use the approved canonical app origin if it differs, or have the owner complete acceptance through normal authorized provider access. Do not disable protection or supply bypass tokens to make the probe green. The checked Vercel deployment currently stops at this provider boundary.
+
+The 22 December 2026 run against the recorded deployment exited with status 1 at its first redirect and sent no subsequent checks. This was the expected provider-boundary result, not a passing app-health check.
 
 ## Staging setup and production-mode browser acceptance
 
@@ -104,8 +123,8 @@ If a compromise is suspected, pause affected writes, preserve restricted evidenc
 
 ## Local history replacement and publication
 
-Local `main` replaces 17 achievement commits with `435b96b`, whose parent is `1bad33c`. Remote-tracking refs, checkpoints, reflogs, the recovery bundle and GitHub may retain the originals. Keep recovery material available.
+On 22 December 2026 the owner authorized replacement of remote `main` with the validated evaluation revision `c4794bf02c814691965ee22bbe14c1566e8a7f30`; [PR #2](https://github.com/mihir0209/Eco-Coin/pull/2) is merged. Subsequent release changes use ordinary commits. The old history may remain in other clones, remote-tracking refs, checkpoints, reflogs, recovery bundles and GitHub objects. Keep recovery material available and coordinate other clones before they push.
 
-The owner authorized publication of `chore/private-evaluation-hosted-ci` and a draft PR for hosted CI only. Updating remote `main`, merging, and staging or production deployment remain on hold. The first branch push triggered the existing Vercel preview integration; follow the containment guidance above rather than treating that preview as authorized staging.
+Hosted CI passed on the replacement revision. The owner subsequently accepted the existing Vercel deployments and continued production releases. This does not close the database migration, backup, authenticated acceptance, funding or fulfillment gates. Do not seed, migrate, reconcile by writing, rotate keys or change production records merely because the app is thought to be unused.
 
-If replacement of remote `main` is later authorized, first inspect the live remote tip. Coordinate other clones and protect concurrent remote work with an explicit expected SHA and force-with-lease. Do not push with `--mirror`, push checkpoint refs or use an unconditional force. Other clones need to move to the replacement history without merging the old achievement commits back into `main`.
+The history replacement used an exact expected remote SHA with `--force-with-lease`. Do not repeat it. Coordinate other clones by moving them to the replacement history without merging the old achievement commits back into `main`; inspect any divergent work before deciding whether it belongs in the evaluation.

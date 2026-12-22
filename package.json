@@ -18,6 +18,7 @@
     "db:checkpoint": "node scripts/checkpoint.js",
     "db:reconcile": "node scripts/reconcile.js",
     "ops:preflight": "node scripts/preflight.js",
+    "ops:ingress": "node scripts/check-ingress.js",
     "smoke:production": "node scripts/smoke-production.js",
     "smoke:restart": "node scripts/smoke-restart.js",
     "smoke:browser": "node scripts/smoke-browser.js",

@@ -107,6 +107,8 @@ After configuring the database migration, `MONGODB_URI`, `ECOCOIN_ORIGIN` and `A
 
 After a build, `npm run smoke:restart` rehearses reseeding and recovering a receipt across an application and persistent database restart. `npm run smoke:browser` checks changed displayed prices, saved redemption requests and unusable historical device credits over local HTTPS.
 
+For a deployed app, set only `ECOCOIN_ORIGIN` and run `npm run ops:ingress` for credential-free HTTPS reachability and anonymous authentication checks. It follows no redirects and changes no business records. A provider sign-in gate is a failed check, not app acceptance. This does not test the database or signed-in workflows; see [the ingress procedure](OPERATIONS.md#deployed-ingress-check).
+
 ## Administration and retained obligations
 
 Back up an existing database and [rehearse the migration](OPERATIONS.md#existing-database-migration) before serving it. Both operator commands read `MONGODB_URI` directly from the process environment. Provisioning requires an existing account.
