@@ -38,7 +38,9 @@ Each smoke check starts and stops its own processes. The HTTP and browser fixtur
 
 Operator rehearsal commands need access to a named, isolated replica set. They are not part of the no-credentials local release gates above. For example, after setting `MONGODB_URI` to the isolated restore URI in the process environment, run `npm run db:reconcile` for a read-only aggregate report or `npm run ops:preflight` after migration. Capture a checkpoint to a new file and verify it against the restored target with `npm run db:checkpoint -- capture <new-file>` and `npm run db:checkpoint -- verify <file>`. Do not put credentials on the command line, overwrite an existing checkpoint or store checkpoint metadata only alongside the backup.
 
-[GitHub Actions](.github/workflows/core.yml) uses read-only repository permissions, the npm cache and no application secrets. It runs on pull requests, pushes to `main` and manual dispatch. Confirm the hosted result on the published revision separately.
+[GitHub Actions](.github/workflows/core.yml) uses read-only repository permissions, the npm cache and no application secrets. It runs on pull requests, pushes to `main` or the CI-only branch `chore/private-evaluation-hosted-ci`, and manual dispatch. The CI-only branch uses push-triggered checks of its head revision because the replacement history conflicts with remote `main`; do not merge the retired commits to obtain a PR merge ref. Confirm the hosted result on the exact published revision separately.
+
+Before any push, inspect connected deployment integrations. The [Vercel configuration](vercel.json) disables automatic deployments for this CI-only branch; other branches are unchanged. Publishing a draft PR can trigger previews even when no deployment was requested. Cancel or remove any unintended preview through the provider before treating the CI-only release boundary as satisfied.
 
 ## Staging setup and production-mode browser acceptance
 
@@ -104,4 +106,6 @@ If a compromise is suspected, pause affected writes, preserve restricted evidenc
 
 Local `main` replaces 17 achievement commits with `435b96b`, whose parent is `1bad33c`. Remote-tracking refs, checkpoints, reflogs, the recovery bundle and GitHub may retain the originals. Keep recovery material available.
 
-Publication is on hold at the owner's request. When authorized, first inspect the live remote tip. Coordinate other clones and protect concurrent remote work with an explicit expected SHA and force-with-lease. Do not push with `--mirror`, push checkpoint refs or use an unconditional force. Other clones need to move to the replacement history without merging the old achievement commits back into `main`.
+The owner authorized publication of `chore/private-evaluation-hosted-ci` and a draft PR for hosted CI only. Updating remote `main`, merging, and staging or production deployment remain on hold. The first branch push triggered the existing Vercel preview integration; follow the containment guidance above rather than treating that preview as authorized staging.
+
+If replacement of remote `main` is later authorized, first inspect the live remote tip. Coordinate other clones and protect concurrent remote work with an explicit expected SHA and force-with-lease. Do not push with `--mirror`, push checkpoint refs or use an unconditional force. Other clones need to move to the replacement history without merging the old achievement commits back into `main`.

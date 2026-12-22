@@ -3,7 +3,8 @@ name: Retained core release gates
 on:
   pull_request:
   push:
-    branches: [main]
+    # The CI-only branch diverges intentionally; PR merge-ref checks cannot run.
+    branches: [main, chore/private-evaluation-hosted-ci]
   workflow_dispatch:
 
 permissions:
