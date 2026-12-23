@@ -45,6 +45,16 @@ Before any push, inspect connected deployment integrations. The [Vercel configur
 
 Vercel reported a completed Production deployment of `c4794bf` at [the deployment URL](https://eco-coin-bv8hkobhw-mihir0209s-projects.vercel.app). Anonymous HTTPS requests to `/`, `/login`, `/api/auth/session` and `/api/dashboard` redirected to the provider sign-in gate. This confirms the provider responded, not that Eco-Coin, its database or authenticated workflows passed acceptance. No production account or record was changed by these checks.
 
+### Hosted evaluation — 23 December 2026
+
+The owner-approved canonical app is **https://eco-coin-bice.vercel.app**. A fresh, free Atlas M0 replica set now holds the named evaluation database. Its index migration and transaction preflight passed before fixtures were created. No previous database contents or old Vercel secret values were reused. Vercel and the package manifest both select Node.js 24; production installs use `npm ci`. [Hosted CI](https://github.com/mihir0209/Eco-Coin/actions/runs/51268829841) passed for the first fresh release, `3a83c41dec95b85df04ece57abf6bb5234fa89cb`.
+
+The initial live HTTP exercise established secure sign-in, rejection of missing/foreign write origins, one-use device registration and recycling, a 50-point redemption, retrying its original receipt without another debit, three matching History entries, password recovery, rejection of a reused recovery code and session revocation. It also found that successful sign-out lacked an explicit cache directive; the logout handler now sets `Cache-Control: no-store`, with regressions for present and absent sessions. Each published revision still needs ingress and authenticated acceptance. Exact deployment identifiers, revisions, timestamps and final acceptance state are retained in the owner-only release manifest.
+
+The evaluation began with three clearly labeled, non-fulfilling offers and seven privately generated device codes. The live exercise consumed one code and left the dedicated account with 150 points, one self-reported recycled device, three immutable transactions and six unused codes. Preserve those transactions and the existing receipt during follow-up checks. Do not reseed, reset balances or generate another debit to repeat acceptance. Account access, its offline recovery code and unused device codes belong in the protected recovery bundle, never this repository.
+
+The owner approved public Atlas network ingress for Vercel's dynamic egress; TLS and a database-scoped user remain required. The temporary catalog administrator was demoted and its sessions revoked. Atlas owner-email alerts are configured for no primary, blocked writes and connection utilization; delivery has not been witnessed. M0 reports provider backup disabled. A provider-witnessed backup/restore and physical-phone camera acceptance remain open. This deployment is an evaluation, not a valuable-reward or public-service readiness claim.
+
 ## Deployed ingress check
 
 Set `ECOCOIN_ORIGIN` in the process environment to the operator-approved canonical HTTPS origin, with no path, query, credentials or trailing slash, then run:
@@ -57,7 +67,7 @@ Use a trusted Node.js 24 runtime without TLS-disabling settings or custom reques
 
 Passing means `/login` returned HTTP 200 HTML and both `/api/auth/session` and `/api/dashboard` returned the expected `401` authentication error with `Cache-Control: no-store`. HTML alone does not prove page identity or usability. The anonymous API handlers reject missing session cookies before connecting to MongoDB; a passing probe therefore does **not** establish database health, deployment version, authenticated workflows, write-origin handling, phone-camera support, monitoring or restore readiness.
 
-A provider-protected deployment fails this check. Use the approved canonical app origin if it differs, or have the owner complete acceptance through normal authorized provider access. Do not disable protection or supply bypass tokens to make the probe green. The checked Vercel deployment currently stops at this provider boundary.
+A provider-protected deployment fails this check. Use the approved canonical app origin if it differs, or have the owner complete acceptance through normal authorized provider access. Do not disable protection or supply bypass tokens to make the probe green. The older deployment checked on 22 December stopped at this provider boundary; the canonical alias passed all three ingress requests on 23 December after the fresh deployment.
 
 The 22 December 2026 run against the recorded deployment exited with status 1 at its first redirect and sent no subsequent checks. This was the expected provider-boundary result, not a passing app-health check.
 

@@ -41,9 +41,17 @@ describe('Authentication lifecycle', () => {
     expect(session.expiresAt.getTime()).toBeGreaterThan(Date.now());
     expect((await current(request('/api/auth/session', cookie))).status).toBe(200);
     expect((await logout(request('/api/auth/logout', cookie, 'POST', {}, null))).status).toBe(403);
-    expect((await logout(request('/api/auth/logout', cookie, 'POST', {}))).status).toBe(200);
+    const signedOut = await logout(request('/api/auth/logout', cookie, 'POST', {}));
+    expect(signedOut.status).toBe(200);
+    expect(signedOut.headers.get('cache-control')).toBe('no-store');
     expect((await current(request('/api/auth/session', cookie))).status).toBe(401);
     expect(await Session.exists({ _id: session._id })).toBeNull();
+  });
+  it('does not cache sign-out responses when the session is already absent', async () => {
+    const response = await logout(request('/api/auth/logout', '', 'POST', {}));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.cookies.get(SESSION_COOKIE)?.value).toBe('');
   });
   it('rejects duplicates and invalid credentials; rejects expired sessions before TTL cleanup', async () => {
     expect((await register(request('/api/auth/register', '', 'POST', { name: 'Duplicate', email, password: dummyPassword }))).status).toBe(400);
