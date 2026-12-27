@@ -8,6 +8,7 @@
   "scripts": {
     "build": "next build",
     "dev": "next dev",
+    "dev:lifecycle": "node scripts/lifecycle-dev.js",
     "lint": "eslint app components lib models scripts tests --max-warnings=0",
     "typecheck": "tsc --noEmit --incremental false",
     "start": "next start",
@@ -16,6 +17,7 @@
     "db:start": "node scripts/local-db.js",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:lifecycle:evidence": "node scripts/validate-lifecycle-evidence.js",
     "admin:provision": "node scripts/provision-admin.js",
     "db:migrate": "node scripts/migrate-indexes.js",
     "db:checkpoint": "node scripts/checkpoint.js",
@@ -25,6 +27,8 @@
     "smoke:production": "node scripts/smoke-production.js",
     "smoke:restart": "node scripts/smoke-restart.js",
     "smoke:browser": "node scripts/smoke-browser.js",
+    "smoke:lifecycle": "node scripts/smoke-lifecycle.js",
+    "smoke:lifecycle:gate": "node scripts/test-lifecycle-env.js",
     "test:restore": "vitest run tests/restore.test.ts"
   },
   "dependencies": {

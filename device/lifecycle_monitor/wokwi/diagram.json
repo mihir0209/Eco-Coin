@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "author": "Eco-Coin hardware lifecycle software-only model",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-pi-pico-2",
+      "id": "pico",
+      "top": 16,
+      "left": 8,
+      "attrs": {}
+    },
+    {
+      "type": "chip-virtual-ina228",
+      "id": "ina228",
+      "top": 32,
+      "left": 330,
+      "attrs": {}
+    },
+    {
+      "type": "chip-virtual-tmp117",
+      "id": "celltmp",
+      "top": 186,
+      "left": 330,
+      "attrs": { "temperatureC": "25" }
+    },
+    {
+      "type": "chip-virtual-tmp117",
+      "id": "ambienttmp",
+      "top": 318,
+      "left": 330,
+      "attrs": { "address": "73", "temperatureC": "22" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "sda-pullup",
+      "top": 108,
+      "left": 200,
+      "attrs": { "value": "4700" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "scl-pullup",
+      "top": 142,
+      "left": 200,
+      "attrs": { "value": "4700" }
+    }
+  ],
+  "connections": [
+    [ "pico:GP20", "ina228:SDA", "blue", [] ],
+    [ "pico:GP21", "ina228:SCL", "green", [] ],
+    [ "pico:GP20", "celltmp:SDA", "blue", [] ],
+    [ "pico:GP21", "celltmp:SCL", "green", [] ],
+    [ "pico:GP20", "ambienttmp:SDA", "blue", [] ],
+    [ "pico:GP21", "ambienttmp:SCL", "green", [] ],
+    [ "pico:3V3", "ina228:VCC", "red", [] ],
+    [ "pico:GND.1", "ina228:GND", "black", [] ],
+    [ "pico:3V3", "celltmp:VCC", "red", [] ],
+    [ "pico:GND.1", "celltmp:GND", "black", [] ],
+    [ "pico:3V3", "ambienttmp:VCC", "red", [] ],
+    [ "pico:GND.1", "ambienttmp:GND", "black", [] ],
+    [ "pico:3V3", "sda-pullup:1", "red", [] ],
+    [ "sda-pullup:2", "pico:GP20", "blue", [] ],
+    [ "pico:3V3", "scl-pullup:1", "red", [] ],
+    [ "scl-pullup:2", "pico:GP21", "green", [] ]
+  ],
+  "dependencies": {}
+}

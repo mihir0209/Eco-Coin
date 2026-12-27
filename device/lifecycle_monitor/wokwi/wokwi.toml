@@ -1,0 +1,12 @@
+[wokwi]
+version = 1
+firmware = 'RPI_PICO2-20260824-v1.29.0.uf2'
+rfc2217ServerPort = 4000
+
+[[chip]]
+name = 'virtual-ina228'
+binary = 'chips/virtual-ina228.chip.wasm'
+
+[[chip]]
+name = 'virtual-tmp117'
+binary = 'chips/virtual-tmp117.chip.wasm'

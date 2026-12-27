@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "zenodoRecord": "15277374-v1",
+  "archiveBytes": 446404182,
+  "archiveMd5": "4c140b2223fbd31c5f17f6c4ff470d9e",
+  "archiveSha256": "b4bdaf590b45c2e784174d1ad6e1556cac7b806fe5c0472092112fba46e96675",
+  "license": "CC-BY-4.0",
+  "canonicalOutput": {
+    "seriesSha256": "466ca3cead7a1d9e7036ceb8c72d95af2489bb4000a3580b418fde55e86ac262",
+    "reportSha256": "ee8420dadaa8b0193e7631cb430502bc58a5d31a2fff0feef9df82d9c477b8e5"
+  },
+  "cells": [
+    {
+      "cellId": "RW9",
+      "archiveMember": "Battery_Uniform_Distribution_Charge_Discharge_DataSet_2Post/data/Matlab/RW9.mat",
+      "sourceSha256": "8169a09a539f350dcffa51a3fa3865279c57d627e80c6ad4ba53960399bea4a1",
+      "referenceCount": 80,
+      "firstAtOrBelow80Index": 14
+    },
+    {
+      "cellId": "RW10",
+      "archiveMember": "Battery_Uniform_Distribution_Charge_Discharge_DataSet_2Post/data/Matlab/RW10.mat",
+      "sourceSha256": "7c53dae256f93f161d19366e352d84f3be51ffe3cc63f096b03092f9d571fdd7",
+      "referenceCount": 77,
+      "firstAtOrBelow80Index": 14
+    },
+    {
+      "cellId": "RW11",
+      "archiveMember": "Battery_Uniform_Distribution_Charge_Discharge_DataSet_2Post/data/Matlab/RW11.mat",
+      "sourceSha256": "2bf4342813c7977dea3020263540147dab90e58112bd029e7667fe82a5614992",
+      "referenceCount": 77,
+      "firstAtOrBelow80Index": 13
+    },
+    {
+      "cellId": "RW12",
+      "archiveMember": "Battery_Uniform_Distribution_Charge_Discharge_DataSet_2Post/data/Matlab/RW12.mat",
+      "sourceSha256": "b69c3c006aaae292c0afd96e63be3afd944e244a486cc2e80d13ed96a0762103",
+      "referenceCount": 76,
+      "firstAtOrBelow80Index": 34
+    }
+  ]
+}

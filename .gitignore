@@ -69,4 +69,8 @@ yarn-error.log*
 /.next/
 temp/
 tmp/
+device/lifecycle_monitor/wokwi/chips/wokwi-api.h
+device/lifecycle_monitor/wokwi/chips/*.chip.wasm
+device/lifecycle_monitor/wokwi/*.uf2
+**/__pycache__/
 

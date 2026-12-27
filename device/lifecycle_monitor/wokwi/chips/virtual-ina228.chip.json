@@ -1,0 +1,11 @@
+{
+  "name": "Virtual INA228 register model",
+  "author": "Eco-Coin software-only hardware PoC",
+  "pins": ["VCC", "GND", "SCL", "SDA"],
+  "controls": [
+    { "id": "busVoltageMv", "label": "VBUS (mV)", "type": "range", "min": 0, "max": 5000, "step": 1 },
+    { "id": "shuntVoltageUv", "label": "VSHUNT (µV)", "type": "range", "min": -25000, "max": 25000, "step": 1 },
+    { "id": "deviceId", "label": "DEVICE_ID", "type": "range", "min": 0, "max": 65535, "step": 1 },
+    { "id": "statusFaultMask", "label": "DIAG_ALRT extra flags", "type": "range", "min": 0, "max": 4092, "step": 1 }
+  ]
+}

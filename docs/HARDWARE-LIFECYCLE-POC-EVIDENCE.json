@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "reviewState": "software-scope-ready-physical-blocked",
+  "sourceManifestSha256": "8a5afd20c7805db6e29d5b585b240268cbad485fda7e4209b54dd4052ee830b3",
+  "archive": {
+    "sha256": "b4bdaf590b45c2e784174d1ad6e1556cac7b806fe5c0472092112fba46e96675",
+    "md5": "4c140b2223fbd31c5f17f6c4ff470d9e",
+    "bytes": 446404182,
+    "archiveMatMembers": 4
+  },
+  "fixtures": {
+    "series": {
+      "path": "data/research/nasa-rw1-reference-capacity.jcs.json",
+      "sha256": "466ca3cead7a1d9e7036ceb8c72d95af2489bb4000a3580b418fde55e86ac262",
+      "bytes": 35242
+    },
+    "benchmark": {
+      "path": "data/research/nasa-rw1-capacity-benchmark.jcs.json",
+      "sha256": "ee8420dadaa8b0193e7631cb430502bc58a5d31a2fff0feef9df82d9c477b8e5",
+      "bytes": 33668
+    }
+  },
+  "referenceCells": [
+    {
+      "cellId": "RW9",
+      "archiveMember": "Battery_Uniform_Distribution_Charge_Discharge_DataSet_2Post/data/Matlab/RW9.mat",
+      "sourceSha256": "8169a09a539f350dcffa51a3fa3865279c57d627e80c6ad4ba53960399bea4a1",
+      "measurementCount": 80,
+      "firstAtOrBelow80Index": 14
+    },
+    {
+      "cellId": "RW10",
+      "archiveMember": "Battery_Uniform_Distribution_Charge_Discharge_DataSet_2Post/data/Matlab/RW10.mat",
+      "sourceSha256": "7c53dae256f93f161d19366e352d84f3be51ffe3cc63f096b03092f9d571fdd7",
+      "measurementCount": 77,
+      "firstAtOrBelow80Index": 14
+    },
+    {
+      "cellId": "RW11",
+      "archiveMember": "Battery_Uniform_Distribution_Charge_Discharge_DataSet_2Post/data/Matlab/RW11.mat",
+      "sourceSha256": "2bf4342813c7977dea3020263540147dab90e58112bd029e7667fe82a5614992",
+      "measurementCount": 77,
+      "firstAtOrBelow80Index": 13
+    },
+    {
+      "cellId": "RW12",
+      "archiveMember": "Battery_Uniform_Distribution_Charge_Discharge_DataSet_2Post/data/Matlab/RW12.mat",
+      "sourceSha256": "b69c3c006aaae292c0afd96e63be3afd944e244a486cc2e80d13ed96a0762103",
+      "measurementCount": 76,
+      "firstAtOrBelow80Index": 34
+    }
+  ],
+  "softwareChecks": [
+    { "id": "npm-test", "status": "passed", "command": "npm test" },
+    { "id": "typecheck", "status": "passed", "command": "npm run typecheck" },
+    { "id": "lint", "status": "passed", "command": "npm run lint" },
+    { "id": "production-build", "status": "passed", "command": "npm run build" },
+    { "id": "route-fence-smoke", "status": "passed", "command": "npm run smoke:lifecycle:gate" },
+    { "id": "browser-lifecycle-smoke", "status": "passed", "command": "npm run smoke:lifecycle" },
+    { "id": "firmware-host-tests", "status": "passed", "command": "py -3.12 -m unittest discover -s device/lifecycle_monitor -p 'test_*.py'" },
+    { "id": "research-host-tests", "status": "passed", "command": "py -3.12 -m unittest discover -s scripts/research -p 'test_*.py'" },
+    { "id": "mpy-cross-compile", "status": "passed", "command": "mpy-cross monitor_core.py device_logger.py main.py" },
+    { "id": "pinned-nasa-archive-validation", "status": "passed", "command": "build_artifact against NASA-RW1-Zenodo.zip with CRC, digest, member and cell checks" },
+    { "id": "wokwi-pico2-register-probe", "status": "passed", "command": "scripts/run-lifecycle-wokwi.py against Wokwi CLI 0.29.1 with the pinned Pico 2 MicroPython v1.29.0 UF2" }
+  ],
+  "virtualBench": {
+    "status": "passed",
+    "classification": "virtual firmware/I2C integration only; not physical or metrology evidence",
+    "simulator": "Wokwi CLI",
+    "simulatorVersion": "0.29.1 (0aa185144b92)",
+    "firmware": "RPI_PICO2-20260824-v1.29.0.uf2",
+    "firmwareSha256": "6bfc5d110f293870f60150468dfeec8aec5323b57415a0b9a86e6c334e876e93",
+    "diagnosticSchema": "ecocoin.lab-monitor-commissioning.v0.1",
+    "ina228DeviceId": "0x2281",
+    "tmp117DeviceId": "0x0117",
+    "ambientTmp117DeviceId": "0x0117",
+    "ina228Configuration": "0x0000",
+    "ina228AdcConfiguration": "0x7B68",
+    "ina228Status": "0x0003",
+    "i2cAddresses": ["0x41", "0x48", "0x49"],
+    "execution": "Pico 2 MicroPython raw REPL over RFC2217",
+    "sharedDiagnostic": ["inspect_sensor_chain", "validate_diagnostic_response"],
+    "bootFilesystemErrorObserved": true,
+    "measurementProduced": false,
+    "cellConnectionVerified": false,
+    "isolationVerified": false,
+    "procedureApproved": false,
+    "loggerLoopExecuted": false
+  },
+  "physicalGates": [
+    { "id": "purchased-carrier-schematic-review", "status": "blocked", "evidence": null },
+    { "id": "isolation-and-ground-boundary-review", "status": "blocked", "evidence": null },
+    { "id": "no-cell-pico-and-sensor-bringup", "status": "not_started", "evidence": null },
+    { "id": "traceable-current-voltage-temperature-comparison", "status": "blocked", "evidence": null },
+    { "id": "approved-fixture-and-external-cycler-test", "status": "blocked", "evidence": null },
+    { "id": "independent-two-reviewer-approval", "status": "blocked", "evidence": null }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Virtual TMP117 register model",
+  "author": "Eco-Coin software-only hardware PoC",
+  "pins": ["VCC", "GND", "SCL", "SDA"],
+  "controls": [
+    { "id": "temperatureC", "label": "Temperature (°C)", "type": "range", "min": -20, "max": 60, "step": 0.1 },
+    { "id": "address", "label": "I2C address", "type": "range", "min": 72, "max": 73, "step": 1 },
+    { "id": "deviceId", "label": "DEVICE_ID", "type": "range", "min": 0, "max": 65535, "step": 1 }
+  ]
+}
