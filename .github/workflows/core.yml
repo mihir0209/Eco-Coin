@@ -33,13 +33,14 @@ jobs:
       - name: Validate lifecycle research evidence manifest
         run: npm run test:lifecycle:evidence
       - run: npm run build
+      - name: Install Chromium for lifecycle smoke tests
+        run: npm exec -- playwright install --with-deps chromium --only-shell
       - name: Run lifecycle route-fence smoke
         run: npm run smoke:lifecycle:gate
       - name: Run offline lifecycle browser smoke
         run: npm run smoke:lifecycle
       - run: npm run smoke:production
       - run: npm run smoke:restart
-      - run: npm exec -- playwright install --with-deps chromium --only-shell
       - run: npm run smoke:browser
       - run: npm audit --omit=dev
 
