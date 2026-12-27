@@ -18,6 +18,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:lifecycle:evidence": "node scripts/validate-lifecycle-evidence.js",
+    "test:lifecycle:physical-evidence": "node scripts/validate-lifecycle-physical-evidence.js",
     "admin:provision": "node scripts/provision-admin.js",
     "db:migrate": "node scripts/migrate-indexes.js",
     "db:checkpoint": "node scripts/checkpoint.js",

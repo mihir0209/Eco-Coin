@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "classification": "physical evidence intake; software-only and virtual evidence excluded",
+  "physicalClaimsAllowed": false,
+  "createdOn": "2026-12-27",
+  "records": [
+    { "id": "carrier-schematic-and-layout", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "fixture-force-current-schematic", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "isolation-boundary-analysis", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "host-usb-isolation-configuration", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "shunt-selection-and-rating", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "approved-no-cell-commissioning-sop", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "no-cell-commissioning-report", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "no-cell-operator-invocation-attestation", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "continuity-and-isolation-record", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "calibration-certificates", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "current-comparison-record", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "voltage-comparison-record", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "temperature-comparison-record", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "approved-energized-test-procedure", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "approved-fixture-and-external-cycler-test-record", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "independent-reviewer-1-no-cell-pre-run-authorization", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "independent-reviewer-2-no-cell-pre-run-authorization", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "independent-reviewer-1-no-cell-post-run-review", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "independent-reviewer-2-no-cell-post-run-review", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "independent-reviewer-1-cell-test-pre-run-authorization", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "independent-reviewer-2-cell-test-pre-run-authorization", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "independent-reviewer-1-post-run-review", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] },
+    { "id": "independent-reviewer-2-post-run-review", "status": "missing", "artifacts": [], "recordedAt": null, "owner": null, "reviewerIds": [] }
+  ],
+  "gates": [
+    { "id": "purchased-carrier-schematic-review", "requiredRecords": ["carrier-schematic-and-layout", "fixture-force-current-schematic", "shunt-selection-and-rating"], "prerequisiteGates": [], "status": "blocked", "phase": "pre-run" },
+    { "id": "isolation-and-ground-boundary-review", "requiredRecords": ["isolation-boundary-analysis", "host-usb-isolation-configuration"], "prerequisiteGates": ["purchased-carrier-schematic-review"], "status": "blocked", "phase": "pre-run" },
+    { "id": "independent-two-reviewer-no-cell-pre-run-authorization", "requiredRecords": ["approved-no-cell-commissioning-sop", "calibration-certificates", "independent-reviewer-1-no-cell-pre-run-authorization", "independent-reviewer-2-no-cell-pre-run-authorization"], "prerequisiteGates": ["isolation-and-ground-boundary-review"], "status": "blocked", "phase": "pre-run" },
+    { "id": "no-cell-pico-and-sensor-bringup", "requiredRecords": ["no-cell-commissioning-report", "no-cell-operator-invocation-attestation", "continuity-and-isolation-record"], "prerequisiteGates": ["independent-two-reviewer-no-cell-pre-run-authorization"], "status": "not_started", "phase": "test-run" },
+    { "id": "independent-two-reviewer-no-cell-post-run-review", "requiredRecords": ["no-cell-commissioning-report", "no-cell-operator-invocation-attestation", "independent-reviewer-1-no-cell-post-run-review", "independent-reviewer-2-no-cell-post-run-review"], "prerequisiteGates": ["no-cell-pico-and-sensor-bringup"], "status": "blocked", "phase": "post-run" },
+    { "id": "traceable-current-voltage-temperature-comparison", "requiredRecords": ["calibration-certificates", "current-comparison-record", "voltage-comparison-record", "temperature-comparison-record"], "prerequisiteGates": ["independent-two-reviewer-no-cell-post-run-review"], "status": "blocked", "phase": "pre-run" },
+    { "id": "independent-two-reviewer-cell-test-pre-run-authorization", "requiredRecords": ["approved-energized-test-procedure", "independent-reviewer-1-cell-test-pre-run-authorization", "independent-reviewer-2-cell-test-pre-run-authorization"], "prerequisiteGates": ["traceable-current-voltage-temperature-comparison"], "status": "blocked", "phase": "pre-run" },
+    { "id": "approved-fixture-and-external-cycler-test", "requiredRecords": ["approved-fixture-and-external-cycler-test-record"], "prerequisiteGates": ["independent-two-reviewer-cell-test-pre-run-authorization"], "status": "blocked", "phase": "test-run" },
+    { "id": "independent-two-reviewer-cell-test-post-run-review", "requiredRecords": ["approved-fixture-and-external-cycler-test-record", "independent-reviewer-1-post-run-review", "independent-reviewer-2-post-run-review"], "prerequisiteGates": ["approved-fixture-and-external-cycler-test"], "status": "blocked", "phase": "post-run" }
+  ]
+}

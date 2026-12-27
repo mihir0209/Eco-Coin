@@ -19,9 +19,11 @@ describe('lifecycle evidence manifest', () => {
       { cellId: 'RW11', measurementCount: 77, firstAtOrBelow80Index: 13 },
       { cellId: 'RW12', measurementCount: 76, firstAtOrBelow80Index: 34 },
     ]);
-    expect(summary.softwareChecks).toBe(11);
+    expect(summary.softwareChecks).toBe(12);
     expect(summary.virtualBench).toBe('passed');
-    expect(summary.physicalGatesBlocked).toBe(6);
+    expect(summary.physicalGatesBlocked).toBe(8);
+    expect(summary.physicalGatesNotStarted).toBe(1);
+    expect(summary.physicalEvidenceRecordsMissing).toBe(23);
   });
 
   it('rejects Wokwi results that imply physical or procedure verification', () => {
@@ -64,6 +66,7 @@ describe('lifecycle evidence manifest', () => {
     };
     try {
       copy('scripts/research/nasa_rw1_source_manifest.json');
+      copy('docs/lifecycle-physical-evidence-manifest.json');
       const seriesPath = copy('data/research/nasa-rw1-reference-capacity.jcs.json');
       copy('data/research/nasa-rw1-capacity-benchmark.jcs.json');
       writeFileSync(seriesPath, readFileSync(seriesPath, 'utf8') + ' ');

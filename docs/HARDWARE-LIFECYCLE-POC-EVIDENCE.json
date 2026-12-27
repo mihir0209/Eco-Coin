@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "reviewState": "software-scope-ready-physical-blocked",
   "sourceManifestSha256": "8a5afd20c7805db6e29d5b585b240268cbad485fda7e4209b54dd4052ee830b3",
+  "physicalEvidenceManifestSha256": "e217965c211709b93d91d95e1c525e0e3916e09487ce9a9486c89995e795bf02",
   "archive": {
     "sha256": "b4bdaf590b45c2e784174d1ad6e1556cac7b806fe5c0472092112fba46e96675",
     "md5": "4c140b2223fbd31c5f17f6c4ff470d9e",
@@ -61,6 +62,7 @@
     { "id": "research-host-tests", "status": "passed", "command": "py -3.12 -m unittest discover -s scripts/research -p 'test_*.py'" },
     { "id": "mpy-cross-compile", "status": "passed", "command": "mpy-cross monitor_core.py logger_output.py device_logger.py main.py" },
     { "id": "pinned-nasa-archive-validation", "status": "passed", "command": "build_artifact against NASA-RW1-Zenodo.zip with CRC, digest, member and cell checks" },
+    { "id": "physical-evidence-intake-validation", "status": "passed", "command": "node scripts/validate-lifecycle-physical-evidence.js; validates the blocked evidence intake schema only, with optional external-root SHA-256 verification" },
     { "id": "wokwi-pico2-logger-diagnostics", "status": "passed", "command": "scripts/run-lifecycle-wokwi.py against Pico 2 MicroPython v1.29.0, USB-CDC DIAGNOSTICS_ONLY, and custom I2C sensors; base UF2 SHA-256 6bfc5d110f293870f60150468dfeec8aec5323b57415a0b9a86e6c334e876e93, composite UF2 SHA-256 ea64042d979d018a87fcab2b235075a76beafd6a9956890029570684042057aa" }
   ],
   "virtualBench": {
@@ -93,9 +95,12 @@
   "physicalGates": [
     { "id": "purchased-carrier-schematic-review", "status": "blocked", "evidence": null },
     { "id": "isolation-and-ground-boundary-review", "status": "blocked", "evidence": null },
+    { "id": "independent-two-reviewer-no-cell-pre-run-authorization", "status": "blocked", "evidence": null },
     { "id": "no-cell-pico-and-sensor-bringup", "status": "not_started", "evidence": null },
+    { "id": "independent-two-reviewer-no-cell-post-run-review", "status": "blocked", "evidence": null },
     { "id": "traceable-current-voltage-temperature-comparison", "status": "blocked", "evidence": null },
+    { "id": "independent-two-reviewer-cell-test-pre-run-authorization", "status": "blocked", "evidence": null },
     { "id": "approved-fixture-and-external-cycler-test", "status": "blocked", "evidence": null },
-    { "id": "independent-two-reviewer-approval", "status": "blocked", "evidence": null }
+    { "id": "independent-two-reviewer-cell-test-post-run-review", "status": "blocked", "evidence": null }
   ]
 }

@@ -2,6 +2,13 @@
 
 This file records review findings and scope changes for [`HARDWARE-LIFECYCLE-POC.md`](HARDWARE-LIFECYCLE-POC.md). The active document is the only implementation specification. Review history is not approval to expand scope.
 
+The lifecycle hardware/virtual-bench review is recorded separately in
+[`HARDWARE-LIFECYCLE-EGM-REVIEW.md`](HARDWARE-LIFECYCLE-EGM-REVIEW.md). Its
+software scope is ready within its stated limits; physical commissioning is
+blocked. The canonical EGM standards remain unavailable through the pointer
+files in this checkout, so the provisional review must be repeated against
+those standards when supplied.
+
 ## Evidence-driven scope changes
 
 - The initial throughput/EFC direction was withdrawn. NASA RW9/RW10/RW11/RW12 include thousands of singleton randomized-discharge steps and irregular gaps; the downloaded sample history does not support defensible time-integrated throughput from the current scratch parser. EFC, cycle-life and calendar-life claims are excluded.

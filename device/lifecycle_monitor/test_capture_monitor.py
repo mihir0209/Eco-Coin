@@ -1,13 +1,17 @@
 from __future__ import annotations
 
-import json
+import argparse
 import io
+import json
+from pathlib import Path
 from types import SimpleNamespace
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from capture_monitor import TERMINAL_STAGE, capture_stream, encode_stage_command, parse_stage_command, validate_capture_frames
-from diagnostic_probe import request_diagnostic, send_diagnostic
+import diagnostic_probe
+from diagnostic_probe import RecordingConnection, request_diagnostic, send_diagnostic
 
 
 def frame(sequence: int, stage: str = "operator_marked", run_id: str = "capture-run") -> dict[str, object]:
@@ -41,6 +45,90 @@ def lines(*frames: dict[str, object]) -> list[str]:
 
 
 class CaptureValidationTests(unittest.TestCase):
+    def test_diagnostic_timeout_rejects_infinite_and_not_a_number_values(self):
+        for timeout in (float("inf"), float("nan")):
+            args = argparse.Namespace(
+                baud=115200,
+                timeout_seconds=timeout,
+                operator_id="operator-test",
+                record_id="NOCELL-TEST",
+                isolation_configuration_id="HOST-USB-TEST",
+                wait_ready=True,
+                output=Path("report.json"),
+                serial_log=Path("serial.jsonl"),
+                invocation_record=Path("invocation.json"),
+            )
+            with patch.object(diagnostic_probe.argparse.ArgumentParser, "parse_args", return_value=args), \
+                    patch.object(Path, "resolve", autospec=True, side_effect=lambda path: path), \
+                    patch.object(Path, "is_relative_to", return_value=False), \
+                    patch.object(diagnostic_probe.argparse.ArgumentParser, "error", side_effect=SystemExit(2)):
+                with self.assertRaises(SystemExit):
+                    diagnostic_probe.main()
+
+    def test_invocation_record_classifies_operator_attestation_as_not_physical_proof(self):
+        with tempfile.TemporaryDirectory() as directory:
+            record_path = Path(directory) / "invocation.json"
+            diagnostic_probe.write_invocation_record(record_path, {
+                "schema": "ecocoin.no-cell-diagnostic-invocation.v1",
+                "classification": "operator command-line attestation; not proof of physical cell disconnection",
+                "cellDisconnectedAttestedByOperator": True,
+                "physicalDisconnectionProof": False,
+                "physicalIsolationProof": False,
+            })
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            self.assertTrue(record["cellDisconnectedAttestedByOperator"])
+            self.assertFalse(record["physicalDisconnectionProof"])
+            self.assertFalse(record["physicalIsolationProof"])
+
+    def test_diagnostic_probe_preserves_received_and_transmitted_serial_bytes(self):
+        class DiagnosticConnection:
+            def __init__(self):
+                self.lines = iter((b"ECOCOIN_LIFECYCLE_MONITOR_READY\r\n",))
+                self.writes: list[bytes] = []
+
+            def readline(self):
+                return next(self.lines)
+
+            def write(self, data):
+                self.writes.append(data)
+                return len(data)
+
+            def flush(self):
+                return None
+
+        raw_connection = DiagnosticConnection()
+        transcript = io.StringIO()
+        connection = RecordingConnection(raw_connection, transcript)
+
+        self.assertEqual(connection.readline(), b"ECOCOIN_LIFECYCLE_MONITOR_READY\r\n")
+        connection.write(b"COMMAND DIAGNOSTICS_ONLY\n")
+        connection.flush()
+        records = [json.loads(line) for line in transcript.getvalue().splitlines()]
+        self.assertEqual(records, [
+            {"direction": "rx", "bytesHex": b"ECOCOIN_LIFECYCLE_MONITOR_READY\r\n".hex()},
+            {"direction": "tx", "bytesHex": b"COMMAND DIAGNOSTICS_ONLY\n".hex()},
+        ])
+        self.assertEqual(raw_connection.writes, [b"COMMAND DIAGNOSTICS_ONLY\n"])
+
+    def test_diagnostic_probe_records_only_bytes_reported_as_written(self):
+        class PartialWriteConnection:
+            def write(self, _data):
+                return 7
+
+            def readline(self):
+                return b""
+
+            def flush(self):
+                return None
+
+        transcript = io.StringIO()
+        connection = RecordingConnection(PartialWriteConnection(), transcript)
+        self.assertEqual(connection.write(b"COMMAND DIAGNOSTICS_ONLY\n"), 7)
+        self.assertEqual(json.loads(transcript.getvalue()), {
+            "direction": "tx",
+            "bytesHex": b"COMMAND".hex(),
+        })
+
     def test_live_capture_requires_the_full_stage_sequence(self):
         class FrameConnection:
             def __init__(self, frames: list[bytes]):

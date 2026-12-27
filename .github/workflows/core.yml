@@ -32,6 +32,8 @@ jobs:
         run: npm test
       - name: Validate lifecycle research evidence manifest
         run: npm run test:lifecycle:evidence
+      - name: Validate blocked physical lifecycle evidence intake
+        run: npm run test:lifecycle:physical-evidence
       - run: npm run build
       - name: Install Chromium for lifecycle smoke tests
         run: npm exec -- playwright install --with-deps chromium --only-shell

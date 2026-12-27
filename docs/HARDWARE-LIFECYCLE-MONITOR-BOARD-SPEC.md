@@ -23,8 +23,16 @@ Install the separately pinned host capture dependency in an isolated environment
 ```text
 py -3.12 -m pip install -r device/lifecycle_monitor/requirements-capture.txt
 py -3.12 device/lifecycle_monitor/capture_monitor.py --port COM<n> --output C:\lab\run.jsonl --stage zero_current_check --interactive-stages
-py -3.12 device/lifecycle_monitor/diagnostic_probe.py --port COM<n> --output C:\lab\commissioning.json
+py -3.12 device/lifecycle_monitor/diagnostic_probe.py --port COM<n> --wait-ready --confirm-cell-disconnected --operator-id <approved-operator-id> --record-id <no-cell-record-id> --isolation-configuration-id <host-usb-configuration-id> --output C:\lab\commissioning.json --serial-log C:\lab\commissioning.serial.jsonl --invocation-record C:\lab\commissioning.invocation.json
 ```
+
+The physical diagnostic command is not authorized by this prototype
+specification. It requires a separately approved no-cell SOP and physical proof
+that the cell and force source are disconnected. The parsed response and the
+direction-tagged raw serial JSONL transcript must both be retained; the
+software response does not attest cell absence or electrical isolation. See
+[`HARDWARE-LIFECYCLE-NO-CELL-COMMISSIONING-SOP.md`](HARDWARE-LIFECYCLE-NO-CELL-COMMISSIONING-SOP.md)
+and the blocked physical-evidence intake packet.
 
 The capture process opens one local USB CDC serial port, writes each received line unchanged to a new JSONL file and raw `.serial` sidecar, and makes no network request. It requires the operator-marked stage order `zero_current_check` → `reference_charge` → `post_reference_charge_rest` → `reference_discharge` → `post_reference_discharge_rest`; repeated frames within a stage are allowed. Supply these markers in order with repeated `--stage` arguments or `STAGE <name>` commands on stdin with `--interactive-stages`. The logger starts in a no-measurement state. `COMMAND DIAGNOSTICS_ONLY` requests one register-only commissioning response; `COMMAND ENABLE_MEASUREMENTS` is the explicit opt-in for current-scaled frames and still fails closed while the shunt scale is unset. It stops at the first malformed, out-of-order, faulted or timed-out frame, and treats serial/filesystem errors or interruption as incomplete. Exit code 0 means only that a contiguous stream reached the terminal operator marker; it does not prove procedure compliance, calibration, cell-test validity, or measurement approval. The proposed 50–250 ms cadence acceptance interval is still pending fixture-owner approval and is not enforced by the capture tool. A stopped or interrupted capture is incomplete and requires raw-line and external-procedure review.
 

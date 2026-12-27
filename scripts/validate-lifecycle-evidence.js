@@ -21,6 +21,7 @@ const EXPECTED_SOFTWARE_CHECKS = [
   'research-host-tests',
   'mpy-cross-compile',
   'pinned-nasa-archive-validation',
+  'physical-evidence-intake-validation',
   'wokwi-pico2-logger-diagnostics',
 ];
 
@@ -227,15 +228,25 @@ function validateEvidence(repoRoot = root, evidencePathOverride = evidencePath) 
   const sourceManifest = JSON.parse(sourceManifestBytes.toString('utf8'));
   const series = JSON.parse(seriesBytes.toString('utf8'));
   const report = JSON.parse(reportBytes.toString('utf8'));
+  const physicalIntakePath = path.join(repoRoot, 'docs', 'lifecycle-physical-evidence-manifest.json');
+  const physicalIntake = readJson(physicalIntakePath);
+  const physicalIntakeValidator = require('./validate-lifecycle-physical-evidence.js');
+  const physicalEvidenceRoot = process.env.ECOCOIN_PHYSICAL_EVIDENCE_ROOT ?? null;
+  const physicalIntakeSummary = physicalIntakeValidator.validateBlockedIntake(physicalIntake, { repoRoot, evidenceRoot: physicalEvidenceRoot });
 
   assertKeys(evidence, [
-    'schemaVersion', 'reviewState', 'sourceManifestSha256', 'archive', 'fixtures', 'referenceCells',
+    'schemaVersion', 'reviewState', 'sourceManifestSha256', 'physicalEvidenceManifestSha256', 'archive', 'fixtures', 'referenceCells',
     'softwareChecks', 'virtualBench', 'physicalGates',
   ], 'evidence manifest');
   assert.equal(evidence.schemaVersion, 1);
   assert.equal(evidence.reviewState, 'software-scope-ready-physical-blocked');
   assert.equal(sha256(sourceManifestBytes), evidence.sourceManifestSha256, 'source manifest SHA-256 differs');
   assert.equal(evidence.sourceManifestSha256, '8a5afd20c7805db6e29d5b585b240268cbad485fda7e4209b54dd4052ee830b3');
+  assert.equal(
+    sha256(readFileSync(physicalIntakePath)),
+    evidence.physicalEvidenceManifestSha256,
+    'physical evidence intake manifest SHA-256 differs',
+  );
 
   assertKeys(evidence.archive, ['sha256', 'md5', 'bytes', 'archiveMatMembers'], 'archive evidence');
   assert.equal(evidence.archive.sha256, sourceManifest.archiveSha256);
@@ -380,6 +391,23 @@ function validateEvidence(repoRoot = root, evidencePathOverride = evidencePath) 
     assert.ok(['not_started', 'blocked'].includes(gate.status), `physical gate ${gate.id} must remain blocked until evidence exists`);
     assert.equal(gate.evidence, null, `physical gate ${gate.id} cannot claim evidence`);
   }
+  assert.deepEqual(
+    evidence.physicalGates.map(({ id, status }) => ({ id, status })),
+    physicalIntake.gates.map(({ id, status }) => ({ id, status })),
+    'physical gate status must match the hashed intake manifest',
+  );
+  for (const gate of evidence.physicalGates) {
+    const intakeGate = physicalIntake.gates.find((candidate) => candidate.id === gate.id);
+    if (gate.status === 'passed') {
+      assert.deepEqual(gate.evidence, intakeGate.requiredRecords.map((recordId) => ({
+        recordId,
+        sha256: physicalIntake.records.find((record) => record.id === recordId).sha256,
+      })));
+    } else {
+      assert.equal(gate.evidence, null, `blocked physical gate ${gate.id} cannot claim accepted evidence`);
+    }
+  }
+  assert.equal(physicalIntakeSummary.physicalClaimsAllowed, false);
 
   return {
     seriesSha256: evidence.fixtures.series.sha256,
@@ -391,7 +419,9 @@ function validateEvidence(repoRoot = root, evidencePathOverride = evidencePath) 
     })),
     softwareChecks: evidence.softwareChecks.length,
     virtualBench: evidence.virtualBench.status,
-    physicalGatesBlocked: evidence.physicalGates.length,
+    physicalGatesBlocked: physicalIntakeSummary.physicalGatesBlocked,
+    physicalGatesNotStarted: physicalIntakeSummary.physicalGatesNotStarted,
+    physicalEvidenceRecordsMissing: physicalIntakeSummary.missingRecords,
   };
 }
 

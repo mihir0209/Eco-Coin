@@ -12,7 +12,7 @@ The output unit is **additional reference-test occasions**, not cycles, EFC, hou
 
 ## Review gate
 
-A fresh zero-context hostile review marked the offline extractor/evaluator **READY within its stated scope**. That verdict approves only this canonical benchmark. It does not authorize routes, database models, sessions, signed telemetry, hardware firmware, production integration or settlement changes; each requires its own specification and review. See [`HARDWARE-LIFECYCLE-POC-REVIEW-HISTORY.md`](HARDWARE-LIFECYCLE-POC-REVIEW-HISTORY.md). The repository's EGM standards and skill paths are pointer files to unavailable Linux paths in this Windows checkout, so the repository-specific review-loop instructions could not be loaded.
+A prior zero-context hostile review marked the offline extractor/evaluator **READY within its stated scope**. That verdict approves only this canonical benchmark. It does not authorize routes, database models, sessions, signed telemetry, hardware firmware, production integration or settlement changes; each requires its own specification and review. See [`HARDWARE-LIFECYCLE-POC-REVIEW-HISTORY.md`](HARDWARE-LIFECYCLE-POC-REVIEW-HISTORY.md). The current hardware lifecycle package does not have a completed canonical EGM review: the required standards and skills resolve only to unavailable Linux paths in this Windows checkout, and no independent reviewer has reviewed this package. Its physical disposition is BLOCKED; see [`HARDWARE-LIFECYCLE-EGM-REVIEW.md`](HARDWARE-LIFECYCLE-EGM-REVIEW.md).
 
 ## Data source and provenance
 

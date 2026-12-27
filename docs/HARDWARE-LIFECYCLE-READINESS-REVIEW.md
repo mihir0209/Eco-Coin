@@ -8,6 +8,18 @@
 **Purchased board/carrier revision:** not supplied  
 **Calibration equipment IDs:** not supplied
 
+**This revision remains a blocked engineering packet.** The no-cell sequence
+below is not an approved procedure. Use the separately versioned
+[`HARDWARE-LIFECYCLE-NO-CELL-COMMISSIONING-SOP.md`](HARDWARE-LIFECYCLE-NO-CELL-COMMISSIONING-SOP.md)
+only after it has been approved and the preconditions in that SOP are met. No
+cell or external force-current source is authorized by this packet.
+
+The zero-context review disposition and findings are recorded in
+[`HARDWARE-LIFECYCLE-EGM-REVIEW.md`](HARDWARE-LIFECYCLE-EGM-REVIEW.md).
+Canonical EGM review standards remain unavailable in this checkout, so that
+review is explicitly provisional and must be repeated against the supplied
+standards.
+
 This packet is the actionable handoff for schematic review and bench qualification. It records engineering intent and test criteria; it is not a wiring authorization, electrical safety approval, or evidence that a physical test has occurred.
 
 ## 1. Proposed system boundary
@@ -79,10 +91,14 @@ This is a conceptual signal boundary only, not a force-current schematic. The fu
 
 ## 5. No-cell commissioning sequence
 
+**Disposition: blocked draft; do not execute from this section.** The steps
+below are retained as engineering intent only. The controlled, reviewable draft
+SOP is [`HARDWARE-LIFECYCLE-NO-CELL-COMMISSIONING-SOP.md`](HARDWARE-LIFECYCLE-NO-CELL-COMMISSIONING-SOP.md).
+
 1. Two reviewers mark up the exact carrier and full system schematic, including isolated supply, USB path, connector and externally powered instruments. No cell is present.
 2. With no sensor carrier attached, boot the Pico and confirm USB CDC serial. Record the exact firmware source revision and hashes of the deployed `.mpy` files; this logger does not emit a firmware-version banner. Send nothing to production accounts or network services.
 3. Attach the reviewed sensor subsystem only through its approved isolated interface; do not wire a sensor-side I²C carrier directly to Pico GPIO. Confirm sensor-side supply voltage/current, Pico-side supply, and absence of a conductive ground tie with approved methods.
-4. While the approved sensor subsystem remains disconnected from every cell/current source, run the host `diagnostic_probe.py` with `COMMAND DIAGNOSTICS_ONLY`. Preserve its raw JSON report and verify IDs, CONFIG, ADC_CONFIG write/readback, conversion-ready status and observed addresses. The report cannot establish cell disconnection or isolation; prove those separately with the reviewed fixture design and approved instruments. Any mismatch stops the test. The fixed 50–250 ms cadence target in this packet is proposed only; do not enforce it as a capture pass condition until the fixture owner approves it.
+4. Only after the SOP is approved and its no-cell physical preconditions are independently verified, run the host `diagnostic_probe.py` with `COMMAND DIAGNOSTICS_ONLY`. Preserve both the parsed JSON report and direction-tagged raw serial transcript. The report cannot establish cell disconnection or isolation; prove those separately with the reviewed fixture design and approved instruments. Any mismatch stops the test. The fixed 50–250 ms cadence target in this packet is proposed only; do not enforce it as a capture pass condition until the fixture owner approves it.
 5. Inject disconnected INA228, disconnected cell TMP117, invalid ID, stuck conversion-ready, a diagnostic fault appearing during the second status read, malformed stage command, and USB disconnect. Each failure must preserve a fault record or incomplete raw sidecar and stop; it must never synthesize a valid measured frame.
 6. Use known isolated low-voltage simulator inputs only if the carrier documentation explicitly allows them. Do not infer high-side/VBUS safety from an I²C-only check.
 
@@ -162,3 +178,9 @@ Accepted capture review must verify a single run ID, contiguous sequence, monoto
 | Cell-test operator | Pending | Pending | Pending |
 
 No approval may be inferred from passing host tests or this draft.
+
+Use the controlled two-reviewer record in
+[`HARDWARE-LIFECYCLE-INDEPENDENT-APPROVAL-TEMPLATE.md`](HARDWARE-LIFECYCLE-INDEPENDENT-APPROVAL-TEMPLATE.md).
+The record must cite the same immutable, hashed evidence package for both
+reviewers. The physical evidence intake and current blocked gate state are in
+[`HARDWARE-LIFECYCLE-PHYSICAL-EVIDENCE-INTAKE.md`](HARDWARE-LIFECYCLE-PHYSICAL-EVIDENCE-INTAKE.md).
