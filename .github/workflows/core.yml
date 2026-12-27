@@ -39,6 +39,8 @@ jobs:
         run: npm run smoke:lifecycle:gate
       - name: Run offline lifecycle browser smoke
         run: npm run smoke:lifecycle
+      - name: Restore the production build after lifecycle dev-server smokes
+        run: npm run build
       - run: npm run smoke:production
       - run: npm run smoke:restart
       - run: npm run smoke:browser
