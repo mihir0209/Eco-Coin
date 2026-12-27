@@ -1,4 +1,4 @@
-"""Pico 2 MicroPython adapter. Import this file on the board to start logging."""
+"""Pico 2 MicroPython adapter; formatting and storing files are host-controlled."""
 
 import os
 import sys
@@ -17,12 +17,18 @@ from monitor_core import (
     inspect_sensor_chain,
     read_frame,
 )
+from logger_output import write_line
 
 INA228_ADDRESS = 0x41
 CELL_TMP117_ADDRESS = 0x48
 AMBIENT_TMP117_ADDRESS = 0x49
 SAMPLE_PERIOD_MS = 100
 READY_BANNER = b"ECOCOIN_LIFECYCLE_MONITOR_READY"
+
+
+def emit_message(output, message):
+    write_line(output, message)
+
 
 class I2CRegisterBus:
     def __init__(self, i2c):
@@ -75,13 +81,11 @@ def emit_fault(output, run_id, sequence, monotonic_us, fault, status=0, stage="o
         "rawDieTemperatureRegister": None,
         "faults": [fault],
     }
-    output.write(ujson.dumps(frame) + "\r\n")
-    output.flush()
+    write_line(output, ujson.dumps(frame))
 
 
 def emit_frame(output, frame):
-    output.write(ujson.dumps(frame) + "\r\n")
-    output.flush()
+    write_line(output, ujson.dumps(frame))
 
 
 def emit_diagnostic_frame(output, run_id, sequence, monotonic_us, stage, result=None, fault=None):
@@ -100,8 +104,7 @@ def emit_diagnostic_frame(output, run_id, sequence, monotonic_us, stage, result=
         "measurementProduced": False,
         "procedureApproved": False,
     }
-    output.write(ujson.dumps(frame) + "\r\n")
-    output.flush()
+    write_line(output, ujson.dumps(frame))
 
 
 def commands_from_usb(input_stream, poller, selected, pending):
@@ -158,8 +161,7 @@ def start():
         emit_fault(output, run_id, sequence, monotonic_us, "startup-i2c-error", stage=selected_stage)
         raise
 
-    output.write(READY_BANNER.decode("ascii") + "\r\n")
-    output.flush()
+    emit_message(output, READY_BANNER.decode("ascii"))
     previous_ticks_us = time.ticks_us()
     pending_command = b""
     measurements_enabled = False

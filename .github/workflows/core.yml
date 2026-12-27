@@ -33,6 +33,10 @@ jobs:
       - name: Validate lifecycle research evidence manifest
         run: npm run test:lifecycle:evidence
       - run: npm run build
+      - name: Run lifecycle route-fence smoke
+        run: npm run smoke:lifecycle:gate
+      - name: Run offline lifecycle browser smoke
+        run: npm run smoke:lifecycle
       - run: npm run smoke:production
       - run: npm run smoke:restart
       - run: npm exec -- playwright install --with-deps chromium --only-shell
@@ -51,6 +55,8 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12.10'
+      - name: Install hash-pinned Wokwi filesystem and serial tools
+        run: py -3.12 -m pip install --require-hashes -r device/lifecycle_monitor/requirements-wokwi.txt
       - name: Install hash-pinned research environment
         run: py -3.12 -m pip install --require-hashes -r scripts/research/requirements.txt
       - name: Run NASA extractor and benchmark regressions
@@ -79,6 +85,7 @@ jobs:
       - name: Compile logger for MicroPython 1.29 / mpy v6.3
         run: |
           py -3.12 -m mpy_cross -c 1.29.0 -o "$env:RUNNER_TEMP\monitor_core.py.mpy" device/lifecycle_monitor/monitor_core.py
+          py -3.12 -m mpy_cross -c 1.29.0 -o "$env:RUNNER_TEMP\logger_output.py.mpy" device/lifecycle_monitor/logger_output.py
           py -3.12 -m mpy_cross -c 1.29.0 -o "$env:RUNNER_TEMP\device_logger.py.mpy" device/lifecycle_monitor/device_logger.py
           py -3.12 -m mpy_cross -c 1.29.0 -o "$env:RUNNER_TEMP\main.py.mpy" device/lifecycle_monitor/main.py
         shell: pwsh
@@ -104,9 +111,7 @@ jobs:
       - name: Lint the virtual Pico 2 I2C diagram
         run: '& "$env:RUNNER_TEMP\wokwi-cli.exe" lint "$env:RUNNER_TEMP\ecocoin-wokwi" --warnings-as-errors'
         shell: pwsh
-      - name: Install hash-pinned Wokwi raw-REPL bridge client
-        run: py -3.12 -m pip install --require-hashes -r device/lifecycle_monitor/requirements-wokwi.txt
-      - name: Run Wokwi Pico 2 I2C register probe when a repository token is configured
+      - name: Run Wokwi Pico 2 logger diagnostics when a repository token is configured
         if: ${{ env.WOKWI_CLI_TOKEN != '' }}
         run: >-
           py -3.12 scripts/run-lifecycle-wokwi.py

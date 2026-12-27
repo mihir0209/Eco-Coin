@@ -12,7 +12,10 @@ from pathlib import Path
 import sys
 import time
 
-from monitor_core import validate_diagnostic_response
+try:
+    from .monitor_core import validate_diagnostic_response
+except ImportError:
+    from monitor_core import validate_diagnostic_response
 
 DIAGNOSTIC_COMMAND = b"COMMAND DIAGNOSTICS_ONLY\n"
 DIAGNOSTIC_SCHEMA = "ecocoin.lab-monitor-commissioning.v0.1"
@@ -45,11 +48,18 @@ def request_diagnostic(connection, timeout_seconds: float) -> dict:
     raise TimeoutError("Pico did not announce that its USB-CDC logger was ready for diagnostics.")
 
 
+def send_diagnostic(connection, timeout_seconds: float) -> dict:
+    connection.write(DIAGNOSTIC_COMMAND)
+    connection.flush()
+    return read_diagnostic(connection, timeout_seconds)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True, help="local Pico USB-CDC serial port")
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--timeout-seconds", type=float, default=3.0)
+    parser.add_argument("--wait-ready", action="store_true", help="wait for the logger ready banner before sending diagnostics")
     parser.add_argument("--output", type=Path, required=True, help="new report path outside the repository")
     parser.add_argument(
         "--confirm-cell-disconnected",
@@ -71,8 +81,11 @@ def main() -> int:
         parser.error("install pyserial in the separate host capture environment")
 
     try:
-        with serial.Serial(args.port, args.baud, timeout=min(1.0, args.timeout_seconds)) as connection:
-            response = request_diagnostic(connection, args.timeout_seconds)
+        with serial.serial_for_url(args.port, args.baud, timeout=min(1.0, args.timeout_seconds)) as connection:
+            if args.wait_ready:
+                response = request_diagnostic(connection, args.timeout_seconds)
+            else:
+                response = send_diagnostic(connection, args.timeout_seconds)
     except (OSError, serial.SerialException, TimeoutError) as error:
         sys.stderr.write(f"No-cell diagnostic failed or timed out: {error}\n")
         return 1

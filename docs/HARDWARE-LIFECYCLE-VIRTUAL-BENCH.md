@@ -40,22 +40,23 @@ py -3.12 scripts/prepare-lifecycle-wokwi.py \
 
 The preparation script:
 
-- copies `monitor_core.py` and the one-shot probe entrypoint;
+- copies the live `main.py`, logger, logger output helper, and register-conversion core;
 - downloads the pinned Pico 2 MicroPython v1.29.0 UF2 from a commit-pinned Wokwi template and verifies SHA-256;
+- creates and preloads a sparse LittleFS image containing the project firmware into the RP2350 flash data region;
 - compiles the virtual INA228 and TMP117 custom I²C chips with Wokwi CLI.
 
-The run script executes the shared `inspect_sensor_chain` and `validate_diagnostic_response` routines on the Pico 2 through `mpremote`'s RFC2217 raw-REPL connection, without writing files to the simulated Pico filesystem. The probe's small Pico I²C adapter uses the same bus/register operations as the logger.
+The run script waits for the logger's normal USB-CDC ready banner, sends `COMMAND DIAGNOSTICS_ONLY` over RFC2217, captures the device's real commissioning response, and validates it using the shared host validator. The simulator exercises the live logger, preloaded filesystem, command parser, INA228 and TMP117 models.
 
 The diagram includes 4.7 kΩ SDA/SCL pull-ups for the virtual shared bus. It intentionally uses a shared virtual ground and does not represent the required real isolation boundary.
 
-Install the hash-pinned RFC2217 bridge client and run the integration probe with:
+Install the hash-pinned LittleFS builder, RFC2217 bridge client, and run the logger integration check with:
 
 ```text
 py -3.12 -m pip install --require-hashes -r device/lifecycle_monitor/requirements-wokwi.txt
 py -3.12 scripts/run-lifecycle-wokwi.py --project C:\lab\ecocoin-wokwi --wokwi-cli C:\tools\wokwi-cli.exe --output C:\lab\wokwi-register-probe.json
 ```
 
-Wokwi cloud execution requires a `WOKWI_CLI_TOKEN`; the token is not stored in this repository. The recorded Wokwi CLI v0.29.1 raw-REPL run returned INA228 ID `0x2281`, cell and ambient TMP117 IDs `0x0117`, CONFIG `0x0000`, ADC_CONFIG `0x7B68`, status `0x0003`, and scan addresses `0x41`, `0x48`, `0x49`. Its serial log also records `OSError: 28` while the UF2's `_boot.py` mounts simulated flash. The diagnostic executes over raw REPL without filesystem writes; this is not a successful normal MicroPython filesystem/application boot. It proves that the shared register diagnostic routines execute under Pico 2 MicroPython against the custom I²C models. The probe invokes the shared sensor inspection and commissioning-response validators, but it does not execute the USB-CDC logger loop or prove physical behavior.
+Wokwi cloud execution requires a `WOKWI_CLI_TOKEN`; the token is not stored in this repository. The recorded Wokwi CLI v0.29.1 run booted the actual Eco-Coin logger from a preformatted LittleFS image, sent `COMMAND DIAGNOSTICS_ONLY` over its simulated USB-CDC channel, and returned INA228 ID `0x2281`, cell and ambient TMP117 IDs `0x0117`, CONFIG `0x0000`, ADC_CONFIG `0x7B68`, status `0x0003`, and addresses `0x41`, `0x48`, `0x49`. This demonstrates software firmware/filesystem/command/I²C integration only, not physical or metrology behavior.
 
 The Wokwi diagram intentionally connects the virtual sensor models directly to Pico I²C and a common virtual ground. It does **not** model the proposed isolation barrier, floating sensor supply, force-current loop, cell, or external cycler. Treat it as a firmware/register integration bench only.
 

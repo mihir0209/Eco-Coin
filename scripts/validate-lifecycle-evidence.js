@@ -21,7 +21,7 @@ const EXPECTED_SOFTWARE_CHECKS = [
   'research-host-tests',
   'mpy-cross-compile',
   'pinned-nasa-archive-validation',
-  'wokwi-pico2-register-probe',
+  'wokwi-pico2-logger-diagnostics',
 ];
 
 function readJson(filePath) {
@@ -343,18 +343,24 @@ function validateEvidence(repoRoot = root, evidencePathOverride = evidencePath) 
     assert.equal(typeof check.command, 'string');
   }
   assertKeys(evidence.virtualBench, [
-    'status', 'classification', 'simulator', 'simulatorVersion', 'firmware', 'firmwareSha256',
-    'diagnosticSchema', 'ina228DeviceId', 'tmp117DeviceId', 'ambientTmp117DeviceId',
-    'ina228Configuration', 'ina228AdcConfiguration', 'execution', 'sharedDiagnostic', 'bootFilesystemErrorObserved',
-    'ina228Status', 'i2cAddresses', 'measurementProduced', 'cellConnectionVerified', 'isolationVerified',
+    'status', 'classification', 'simulator', 'simulatorVersion', 'firmware',
+    'baseFirmwareSha256', 'compositeFirmwareSha256', 'filesystem', 'diagnosticSchema',
+    'deviceDiagnostic', 'hostDiagnosticValidator', 'execution', 'ina228DeviceId', 'tmp117DeviceId',
+    'ambientTmp117DeviceId', 'ina228Configuration', 'ina228AdcConfiguration',
+    'ina228Status', 'i2cAddresses', 'bootFilesystemErrorObserved', 'measurementProduced',
+    'cellConnectionVerified', 'isolationVerified',
     'procedureApproved', 'loggerLoopExecuted',
   ], 'virtual bench evidence');
   assert.equal(evidence.virtualBench.status, 'passed');
-  assert.equal(evidence.virtualBench.classification, 'virtual firmware/I2C integration only; not physical or metrology evidence');
+  assert.equal(evidence.virtualBench.classification, 'software-only virtual-device integration; no physical or metrology result');
   assert.equal(evidence.virtualBench.simulator, 'Wokwi CLI');
   assert.equal(evidence.virtualBench.simulatorVersion, '0.29.1 (0aa185144b92)');
-  assert.equal(evidence.virtualBench.firmware, 'RPI_PICO2-20260824-v1.29.0.uf2');
-  assert.equal(evidence.virtualBench.firmwareSha256, '6bfc5d110f293870f60150468dfeec8aec5323b57415a0b9a86e6c334e876e93');
+  assert.equal(evidence.virtualBench.firmware, 'RPI_PICO2-20260824-v1.29.0-ecocoin-littlefs.uf2');
+  assert.equal(evidence.virtualBench.baseFirmwareSha256, '6bfc5d110f293870f60150468dfeec8aec5323b57415a0b9a86e6c334e876e93');
+  assert.match(evidence.virtualBench.compositeFirmwareSha256, /^[0-9a-f]{64}$/u);
+  assert.equal(evidence.virtualBench.filesystem, 'preformatted LittleFS, 3 MiB, copied into Pico 2 UF2 flash region');
+  assert.equal(evidence.virtualBench.deviceDiagnostic, 'monitor_core.inspect_sensor_chain via device_logger.start');
+  assert.equal(evidence.virtualBench.hostDiagnosticValidator, 'monitor_core.validate_diagnostic_response');
   assert.equal(evidence.virtualBench.diagnosticSchema, 'ecocoin.lab-monitor-commissioning.v0.1');
   assert.equal(evidence.virtualBench.ina228DeviceId, '0x2281');
   assert.equal(evidence.virtualBench.tmp117DeviceId, '0x0117');
@@ -363,13 +369,12 @@ function validateEvidence(repoRoot = root, evidencePathOverride = evidencePath) 
   assert.equal(evidence.virtualBench.ina228AdcConfiguration, '0x7B68');
   assert.equal(evidence.virtualBench.ina228Status, '0x0003');
   assert.deepEqual(evidence.virtualBench.i2cAddresses, ['0x41', '0x48', '0x49']);
-  assert.equal(evidence.virtualBench.execution, 'Pico 2 MicroPython raw REPL over RFC2217');
-  assert.deepEqual(evidence.virtualBench.sharedDiagnostic, ['inspect_sensor_chain', 'validate_diagnostic_response']);
-  assert.equal(evidence.virtualBench.bootFilesystemErrorObserved, true);
+  assert.equal(evidence.virtualBench.execution, 'COMMAND DIAGNOSTICS_ONLY over Pico 2 MicroPython USB-CDC via RFC2217');
+  assert.equal(evidence.virtualBench.bootFilesystemErrorObserved, false);
   for (const field of ['measurementProduced', 'cellConnectionVerified', 'isolationVerified', 'procedureApproved']) {
     assert.equal(evidence.virtualBench[field], false, `virtual bench must not claim ${field}`);
   }
-  assert.equal(evidence.virtualBench.loggerLoopExecuted, false);
+  assert.equal(evidence.virtualBench.loggerLoopExecuted, true);
   assert.ok(evidence.physicalGates.length > 0, 'physical verification gates must be explicit');
   for (const gate of evidence.physicalGates) {
     assert.ok(['not_started', 'blocked'].includes(gate.status), `physical gate ${gate.id} must remain blocked until evidence exists`);

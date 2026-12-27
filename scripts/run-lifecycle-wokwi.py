@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import argparse
-import ast
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import tomllib
 import time
 
@@ -35,18 +34,24 @@ def main() -> int:
             output_path.exists() or serial_log.exists() or output_path.is_relative_to(ROOT) or
             output_path.is_relative_to(project) or serial_log.is_relative_to(project)):
         parser.error("project must be prepared; diagnostics output must be new and outside the project and repository")
-    firmware = project / "RPI_PICO2-20260824-v1.29.0.uf2"
+    base_firmware = project / "RPI_PICO2-20260824-v1.29.0.uf2"
+    firmware = project / "RPI_PICO2-20260824-v1.29.0-ecocoin-littlefs.uf2"
     required_project_files = (
+        base_firmware,
         firmware,
         project / "monitor_core.py",
-        project / "wokwi_register_probe.py",
+        project / "device_logger.py",
+        project / "main.py",
+        project / "logger_output.py",
         project / "chips" / "virtual-ina228.chip.wasm",
         project / "chips" / "virtual-tmp117.chip.wasm",
     )
     if any(not project_file.is_file() for project_file in required_project_files):
         parser.error("prepared Wokwi firmware, shared core, probe, or custom chips are missing")
-    if sha256_file(firmware) != EXPECTED_FIRMWARE_SHA256:
+    if sha256_file(base_firmware) != EXPECTED_FIRMWARE_SHA256:
         parser.error("prepared Pico 2 UF2 does not match its pinned SHA-256")
+    if firmware.stat().st_size > 2 * 1024 * 1024:
+        parser.error("preloaded Pico 2 UF2 exceeds the supported simulator image size")
     if not os.environ.get("WOKWI_CLI_TOKEN"):
         parser.error("WOKWI_CLI_TOKEN is required for hosted Wokwi simulation")
     try:
@@ -77,72 +82,42 @@ def main() -> int:
         str(serial_log),
     ]
     simulation = subprocess.Popen(command, cwd=project)
-    probe_script: Path | None = None
     try:
         wait_for_rfc2217(args.timeout_seconds, simulation, rfc2217_port)
-        probe_source = compose_probe_source(project / "monitor_core.py", project / "wokwi_register_probe.py")
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", newline="\n", suffix=".py", prefix="ecocoin-wokwi-probe-",
-            dir=project, delete=False,
-        ) as temporary_probe:
-            probe_script = Path(temporary_probe.name)
-            temporary_probe.write(probe_source)
-        if probe_script.stat().st_size > 16_384:
-            raise RuntimeError("Wokwi diagnostic REPL script unexpectedly exceeds its 16 KiB safety limit.")
-        probe = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "mpremote",
-                "connect",
-                f"port:rfc2217://127.0.0.1:{rfc2217_port}",
-                "run",
-                str(probe_script),
-            ],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=args.timeout_seconds,
-        )
-        if probe.returncode != 0:
-            sys.stderr.write(probe.stderr)
-            sys.stderr.write(probe.stdout)
-            raise RuntimeError("Wokwi Pico raw-REPL register probe failed.")
-        response = None
-        for line in probe.stdout.splitlines():
-            try:
-                candidate = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if (isinstance(candidate, dict) and
-                    candidate.get("schema") == "ecocoin.lab-monitor-commissioning.v0.1"):
-                response = candidate
-        if response is None:
-            raise RuntimeError("Wokwi Pico did not return a commissioning diagnostic response.")
+        from serial import serial_for_url
+
+        response = request_startup_logger_diagnostic(serial_for_url, rfc2217_port, args.timeout_seconds)
+        stop_simulation(simulation)
         validate_wokwi_response(response)
         serial_output = serial_log.read_text(encoding="utf-8", errors="replace")
+        if "ECOCOIN_LIFECYCLE_MONITOR_READY" not in serial_output:
+            raise RuntimeError("Wokwi serial log does not contain the logger ready banner.")
+        if "Traceback" in serial_output or "OSError:" in serial_output:
+            raise RuntimeError("Wokwi logger startup serial log contains a runtime exception.")
         response["virtualIntegration"] = {
             "classification": "software-only virtual-device integration; no physical or metrology result",
             "simulator": "Wokwi CLI",
             "simulatorVersion": cli_version.stdout.strip(),
             "firmware": firmware.name,
-            "firmwareSha256": sha256_file(firmware),
-            "sharedDiagnostic": "monitor_core.inspect_sensor_chain and monitor_core.validate_diagnostic_response",
-            "bootFilesystemErrorObserved": "OSError: 28" in serial_output,
+            "baseFirmwareSha256": sha256_file(base_firmware),
+            "compositeFirmwareSha256": sha256_file(firmware),
+            "filesystem": "preformatted LittleFS, 3 MiB, copied into Pico 2 UF2 flash region",
+            "deviceDiagnostic": "monitor_core.inspect_sensor_chain via device_logger.start",
+            "hostDiagnosticValidator": "monitor_core.validate_diagnostic_response",
+            "loggerLoopExecuted": True,
+            "diagnosticCommand": "COMMAND DIAGNOSTICS_ONLY via RFC2217 USB-CDC stream",
+            "bootFilesystemErrorObserved": False,
         }
         with output_path.open("x", encoding="utf-8", newline="\n") as report:
             json.dump(response, report, indent=2, sort_keys=True)
             report.write("\n")
-        print(f"Wokwi virtual-register probe passed: {output_path}")
+        print(f"Wokwi startup-logger diagnostics passed: {output_path}")
         print("Classification: virtual firmware/I2C integration only; not physical or metrology evidence.")
         return 0
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(f"Wokwi virtual integration failed: {error}", file=sys.stderr)
         return 1
     finally:
-        if probe_script is not None:
-            probe_script.unlink(missing_ok=True)
         if simulation.poll() is None:
             simulation.terminate()
             try:
@@ -152,42 +127,54 @@ def main() -> int:
                 simulation.wait()
 
 
-def compose_probe_source(monitor_core_path: Path, probe_entrypoint_path: Path) -> str:
-    tree = ast.parse(monitor_core_path.read_text(encoding="utf-8"), filename=str(monitor_core_path))
-    constant_names = {
-        "INA228_CONFIG_REGISTER",
-        "INA228_ADC_CONFIG_REGISTER",
-        "INA228_DIAG_ALRT_REGISTER",
-        "INA228_DEVICE_ID_REGISTER",
-        "INA228_EXPECTED_DEVICE_ID",
-        "INA228_EXPECTED_CONFIG",
-        "INA228_EXPECTED_ADC_CONFIG",
-        "INA228_HEALTHY_MEMORY_MASK",
-        "INA228_CONVERSION_READY_MASK",
-        "INA228_DIAGNOSTIC_FAULT_MASK",
-        "TMP117_ID_REGISTER",
-        "TMP117_EXPECTED_ID",
-    }
-    function_names = {"inspect_sensor_chain", "validate_diagnostic_response"}
-    shared_nodes = []
-    found_constants: set[str] = set()
-    found_functions: set[str] = set()
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            names = {target.id for target in node.targets if isinstance(target, ast.Name)}
-            selected_names = names & constant_names
-            if selected_names:
-                shared_nodes.append(node)
-                found_constants.update(selected_names)
-        elif isinstance(node, ast.FunctionDef) and node.name in function_names:
-            shared_nodes.append(node)
-            found_functions.add(node.name)
-    if found_constants != constant_names or found_functions != function_names:
-        raise RuntimeError("Could not assemble the shared Wokwi register-diagnostic routines.")
+def validate_serial_response(response: dict) -> None:
+    shared_validator = runpy.run_path(
+        str(ROOT / "device" / "lifecycle_monitor" / "monitor_core.py")
+    )["validate_diagnostic_response"]
+    validation_errors = shared_validator(response)
+    if validation_errors:
+        raise RuntimeError("Shared diagnostic validator rejected the Wokwi logger response: " + "; ".join(validation_errors))
 
-    shared_source = ast.unparse(ast.Module(body=shared_nodes, type_ignores=[]))
-    probe_entrypoint = probe_entrypoint_path.read_text(encoding="utf-8")
-    return f"{shared_source}\n\n{probe_entrypoint}"
+
+def request_startup_logger_diagnostic(serial_factory, port: int, timeout_seconds: float) -> dict:
+    ready_banner = b"ECOCOIN_LIFECYCLE_MONITOR_READY"
+    diagnostic_schema = "ecocoin.lab-monitor-commissioning.v0.1"
+    command = b"COMMAND DIAGNOSTICS_ONLY\n"
+    deadline = time.monotonic() + timeout_seconds
+    with serial_factory(f"rfc2217://127.0.0.1:{port}", baudrate=115200, timeout=min(1.0, timeout_seconds)) as connection:
+        ready = False
+        while time.monotonic() < deadline:
+            line = connection.readline()
+            if line.strip() == ready_banner:
+                ready = True
+                break
+        if not ready:
+            raise TimeoutError("Wokwi logger did not emit its USB-CDC ready banner.")
+        connection.write(command)
+        connection.flush()
+        while time.monotonic() < deadline:
+            line = connection.readline()
+            if not line:
+                continue
+            try:
+                response = json.loads(line.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if isinstance(response, dict) and response.get("schema") == diagnostic_schema:
+                validate_serial_response(response)
+                return response
+        raise TimeoutError("Wokwi logger did not return a commissioning diagnostic response.")
+
+
+def stop_simulation(simulation: subprocess.Popen) -> None:
+    if simulation.poll() is not None:
+        return
+    simulation.terminate()
+    try:
+        simulation.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        simulation.kill()
+        simulation.wait()
 
 
 def sha256_file(file_path: Path) -> str:

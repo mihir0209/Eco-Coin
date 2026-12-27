@@ -1,3 +1,5 @@
+littlefs-python==0.19.2 \
+    --hash=sha256:f9f79dee2bfe504d67c608c856f78449059016ac4b5d0cf5ca512d92b9eedaf0
 mpremote==1.29.0 \
     --hash=sha256:dedac688bcd65b9d4d5b7a66119332f2830000088321107994959333f53e41c8
 platformdirs==4.16.0 \

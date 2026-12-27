@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from capture_monitor import TERMINAL_STAGE, capture_stream, encode_stage_command, parse_stage_command, validate_capture_frames
-from diagnostic_probe import request_diagnostic
+from diagnostic_probe import request_diagnostic, send_diagnostic
 
 
 def frame(sequence: int, stage: str = "operator_marked", run_id: str = "capture-run") -> dict[str, object]:
@@ -153,6 +153,42 @@ class CaptureValidationTests(unittest.TestCase):
         connection = DiagnosticConnection()
         self.assertEqual(request_diagnostic(connection, 1.0), response)
         self.assertEqual(connection.writes, [b"COMMAND DIAGNOSTICS_ONLY\n"])
+
+    def test_diagnostic_probe_can_send_command_to_prestarted_wokwi_logger(self):
+        response = {
+            "schema": "ecocoin.lab-monitor-commissioning.v0.1",
+            "fault": None,
+            "result": {},
+            "measurementProduced": False,
+            "procedureApproved": False,
+            "isolationVerified": False,
+            "cellConnectionVerified": False,
+        }
+
+        class DiagnosticConnection:
+            def __init__(self):
+                self.lines = iter((json.dumps(response).encode("utf-8") + b"\r\n",))
+                self.writes: list[bytes] = []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+            def readline(self):
+                return next(self.lines)
+
+            def write(self, command):
+                self.writes.append(command)
+
+            def flush(self):
+                return None
+
+        connection = DiagnosticConnection()
+        result = send_diagnostic(connection, 1.0)
+        self.assertEqual(connection.writes, [b"COMMAND DIAGNOSTICS_ONLY\n"])
+        self.assertEqual(result, response)
 
     def test_stage_commands_are_strict_and_ascii_encoded(self):
         self.assertEqual(parse_stage_command("STAGE reference_discharge\n"), "reference_discharge")
