@@ -1,0 +1,5 @@
+{
+  "schema": "ecocoin.lifecycle-physical-trust-policy.v1",
+  "registrySha256": null,
+  "status": "unprovisioned; accepted physical records cannot validate"
+}

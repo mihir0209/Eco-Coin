@@ -23,7 +23,7 @@ describe('lifecycle evidence manifest', () => {
     expect(summary.virtualBench).toBe('passed');
     expect(summary.physicalGatesBlocked).toBe(8);
     expect(summary.physicalGatesNotStarted).toBe(1);
-    expect(summary.physicalEvidenceRecordsMissing).toBe(23);
+    expect(summary.physicalEvidenceRecordsMissing).toBe(25);
   });
 
   it('rejects Wokwi results that imply physical or procedure verification', () => {
@@ -49,7 +49,7 @@ describe('lifecycle evidence manifest', () => {
       evidence.physicalGates[0].evidence = 'unsupported';
       writeFileSync(corruptedPath, JSON.stringify(evidence));
 
-      expect(() => validateEvidence(undefined, corruptedPath)).toThrow(/must remain blocked until evidence exists/);
+      expect(() => validateEvidence(undefined, corruptedPath)).toThrow(/physical gate status must match the hashed intake manifest/);
     } finally {
       rmSync(temporaryDirectory, { recursive: true, force: true });
     }

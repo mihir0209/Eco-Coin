@@ -11,7 +11,7 @@ export type LifecyclePhysicalGate = {
   id: string;
   requiredRecords: string[];
   prerequisiteGates: string[];
-  status: 'blocked' | 'not_started';
+  status: 'blocked' | 'not_started' | 'passed';
   phase: 'pre-run' | 'test-run' | 'post-run';
 };
 
@@ -25,8 +25,8 @@ export type LifecyclePhysicalManifest = {
 };
 
 export type LifecyclePhysicalValidationOptions = {
-  repoRoot?: string;
   evidenceRoot?: string | null;
+  trustedReviewerRegistryPath?: string | null;
 };
 
 export type LifecyclePhysicalValidationSummary = {
@@ -35,7 +35,7 @@ export type LifecyclePhysicalValidationSummary = {
   missingRecords: number;
   physicalGatesBlocked: number;
   physicalGatesNotStarted: number;
-  physicalGatesPassed: 0;
+  physicalGatesPassed: number;
 };
 
 export function validateBlockedIntake(

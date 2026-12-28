@@ -232,7 +232,10 @@ function validateEvidence(repoRoot = root, evidencePathOverride = evidencePath) 
   const physicalIntake = readJson(physicalIntakePath);
   const physicalIntakeValidator = require('./validate-lifecycle-physical-evidence.js');
   const physicalEvidenceRoot = process.env.ECOCOIN_PHYSICAL_EVIDENCE_ROOT ?? null;
-  const physicalIntakeSummary = physicalIntakeValidator.validateBlockedIntake(physicalIntake, { repoRoot, evidenceRoot: physicalEvidenceRoot });
+  const physicalIntakeSummary = physicalIntakeValidator.validateBlockedIntake(physicalIntake, {
+    evidenceRoot: physicalEvidenceRoot,
+    trustedReviewerRegistryPath: process.env.ECOCOIN_TRUSTED_REVIEWER_REGISTRY_PATH ?? null,
+  });
 
   assertKeys(evidence, [
     'schemaVersion', 'reviewState', 'sourceManifestSha256', 'physicalEvidenceManifestSha256', 'archive', 'fixtures', 'referenceCells',
@@ -387,24 +390,27 @@ function validateEvidence(repoRoot = root, evidencePathOverride = evidencePath) 
   }
   assert.equal(evidence.virtualBench.loggerLoopExecuted, true);
   assert.ok(evidence.physicalGates.length > 0, 'physical verification gates must be explicit');
-  for (const gate of evidence.physicalGates) {
-    assert.ok(['not_started', 'blocked'].includes(gate.status), `physical gate ${gate.id} must remain blocked until evidence exists`);
-    assert.equal(gate.evidence, null, `physical gate ${gate.id} cannot claim evidence`);
-  }
+  for (const gate of evidence.physicalGates) assert.ok(['not_started', 'blocked', 'passed'].includes(gate.status), `physical gate ${gate.id} has an invalid status`);
   assert.deepEqual(
     evidence.physicalGates.map(({ id, status }) => ({ id, status })),
     physicalIntake.gates.map(({ id, status }) => ({ id, status })),
     'physical gate status must match the hashed intake manifest',
   );
+  assert.equal(physicalIntakeSummary.missingRecords, 25, 'checked-in POC snapshot must remain pinned to 25 missing physical records');
+  assert.equal(physicalIntakeSummary.physicalGatesBlocked, 8, 'checked-in POC snapshot must remain pinned to eight blocked physical gates');
+  assert.equal(physicalIntakeSummary.physicalGatesNotStarted, 1, 'checked-in POC snapshot must remain pinned to one not-started physical gate');
+  assert.equal(physicalIntakeSummary.physicalGatesPassed, 0, 'checked-in POC snapshot must not claim a passed physical gate');
   for (const gate of evidence.physicalGates) {
+    assert.notEqual(gate.status, 'passed', `checked-in POC snapshot cannot claim physical gate ${gate.id} passed`);
     const intakeGate = physicalIntake.gates.find((candidate) => candidate.id === gate.id);
     if (gate.status === 'passed') {
-      assert.deepEqual(gate.evidence, intakeGate.requiredRecords.map((recordId) => ({
-        recordId,
-        sha256: physicalIntake.records.find((record) => record.id === recordId).sha256,
-      })));
+      const requiredEvidence = intakeGate.requiredRecords.flatMap((recordId) => {
+        const record = physicalIntake.records.find((candidate) => candidate.id === recordId);
+        return record.artifacts.map((artifact) => ({ recordId, path: artifact.path, revision: artifact.revision, sha256: artifact.sha256 }));
+      });
+      assert.deepEqual(gate.evidence, requiredEvidence, `passed physical gate ${gate.id} must list all accepted record attachments`);
     } else {
-      assert.equal(gate.evidence, null, `blocked physical gate ${gate.id} cannot claim accepted evidence`);
+      assert.equal(gate.evidence, null, `unpassed physical gate ${gate.id} cannot claim accepted evidence`);
     }
   }
   assert.equal(physicalIntakeSummary.physicalClaimsAllowed, false);
