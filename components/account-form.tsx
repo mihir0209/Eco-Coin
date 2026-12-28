@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { authApi } from "@/lib/api"
+import { ArrowRight, Coins, Smartphone } from "lucide-react"
 
 export function AccountForm({ mode }: { mode: "login" | "register" }) {
   const registering = mode === "register"
@@ -49,14 +50,25 @@ export function AccountForm({ mode }: { mode: "login" | "register" }) {
   }
 
   return (
-    <main className="grid min-h-dvh place-items-center bg-card px-5 py-10">
-      <div className="w-full max-w-[26rem]">
+    <main className="account-page" data-mode={mode}>
+      <a className="app-skip-link" href="#account-form">Skip to account form</a>
+      <section className="account-story" aria-label="Eco-Coin return route">
         <Brand />
-        <section className="mt-6 rounded-xl border bg-background p-6 sm:p-8">
-          <h1 className="font-serif text-3xl font-bold tracking-tight">{recovering ? "Reset password" : registering ? "Create an account" : "Sign in"}</h1>
-          {reset ? <p role="status" className="mt-2 text-primary">Password changed. Sign in again and save a new recovery code in Account settings.</p> :
-            <p className="mt-2 text-muted-foreground">{recovering ? "Use the code you saved in Account settings. Resetting your password signs you out everywhere." : registering ? "You’ll need a manufacturer code to add your first device." : "Review your devices, recycling records and points."}</p>}
-          <form className="mt-7 space-y-5" onSubmit={submit} aria-busy={busy}>
+        <div className="account-story-copy">
+          <p className="account-story-title">Devices have more than <em>one good life.</em></p>
+          <ol className="account-route-list">
+            <li><span>01</span><Smartphone aria-hidden="true" /><strong>Register a device</strong></li>
+            <li><span>02</span><ArrowRight aria-hidden="true" /><strong>Report recycling yourself</strong></li>
+            <li><span>03</span><Coins aria-hidden="true" /><strong>Follow points to an offer</strong></li>
+          </ol>
+        </div>
+        <p className="account-story-note">A personal record, not a recycling certificate. Eco-Coin doesn’t collect devices or verify handoffs.</p>
+      </section>
+      <section id="account-form" className="account-form-card" aria-labelledby="account-form-title" tabIndex={-1}>
+          <h1 id="account-form-title" className="account-form-title">{recovering ? "Reset password" : registering ? "Create an account" : "Sign in"}</h1>
+          {reset ? <p role="status" className="account-reset-message">Password changed. Sign in again and save a new recovery code in Account settings.</p> :
+            <p className="account-form-copy">{recovering ? "Use the code you saved in Account settings. Resetting your password signs you out everywhere." : registering ? "You’ll need a manufacturer code to add your first device." : "Review your devices, recycling records and points."}</p>}
+          <form className="account-fields" onSubmit={submit} aria-busy={busy}>
             {registering && <div className="space-y-2">
               <Label htmlFor="name">Full name</Label>
               <Input id="name" name="name" autoComplete="name" required maxLength={200} disabled={busy} />
@@ -80,8 +92,8 @@ export function AccountForm({ mode }: { mode: "login" | "register" }) {
               <Label htmlFor="confirmPassword">Confirm password</Label>
               <Input id="confirmPassword" name="confirmPassword" type="password" autoComplete="new-password" required minLength={8} maxLength={1024} disabled={busy} />
             </div>}
-            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-            <Button type="submit" className="h-11 w-full text-base" disabled={busy}>
+            {error && <p role="alert" className="auth-error">{error}</p>}
+            <Button type="submit" className="account-submit" disabled={busy}>
               {recovering ? (busy ? "Resetting password…" : "Reset password") : registering ? (busy ? "Creating account…" : "Create account") : (busy ? "Signing in…" : "Sign in")}
             </Button>
           </form>
@@ -89,11 +101,11 @@ export function AccountForm({ mode }: { mode: "login" | "register" }) {
             onClick={() => { setRecovering(!recovering); setReset(false); setError("") }}>
             {recovering ? "Back to sign in" : "Use a recovery code"}
           </Button>}
-        </section>
-        {!recovering && <p className="mt-5 text-center">{registering ? "Already have an account?" : "New to Eco-Coin?"}{" "}
-          <Link className="font-semibold text-primary underline underline-offset-4" href={registering ? "/login" : "/register"}>{registering ? "Sign in" : "Create an account"}</Link>
-        </p>}
-      </div>
+          {!recovering && <p className="account-switch">{registering ? "Already have an account?" : "New to Eco-Coin?"}{" "}
+            <Link className="account-text-link" href={registering ? "/login" : "/register"}>{registering ? "Sign in" : "Create an account"}</Link>
+          </p>}
+          <p className="account-form-footnote">Eco-Coins are nontransferable evaluation points. No cryptocurrency or delivery service.</p>
+      </section>
     </main>
   )
 }

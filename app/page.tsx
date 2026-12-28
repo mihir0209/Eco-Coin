@@ -11,7 +11,7 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import {
-  Bell, CheckCircle, Coins, Cpu, Laptop, Loader2, Monitor, PcCase,
+  ArrowRight, Bell, CheckCircle, Coins, Cpu, Laptop, Loader2, Monitor, PcCase,
   Recycle, ScanLine, Smartphone, Tablet, Watch,
 } from "lucide-react"
 import { dashboardApi, deviceApi, notificationApi, rewardApi, transactionApi } from "@/lib/api"
@@ -69,7 +69,6 @@ async function redeemWithinReservation(
 }
 
 const icons = { smartphone: Smartphone, laptop: Laptop, monitor: Monitor, tablet: Tablet, smartwatch: Watch, desktop: PcCase, other: Cpu }
-const statusColors = { good: "text-primary", warning: "text-amber-800", critical: "text-destructive" }
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
 const formatDate = (value: string) => dates.format(new Date(value))
 
@@ -101,8 +100,8 @@ function RecyclingAction({ device, onRecorded }: DeviceProps) {
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 sm:pl-15">
-      <p className="text-sm text-muted-foreground">Recycling credit · {device.ecoCoins} Eco-Coins</p>
+    <div className="device-recycling-action">
+      <p>Recycling credit · {device.ecoCoins} Eco-Coins</p>
       <AlertDialog open={open} onOpenChange={value => { if (!recording) { setOpen(value); setError("") } }}>
         <AlertDialogTrigger asChild><Button variant="outline" className="h-11"><Recycle aria-hidden />Record recycling</Button></AlertDialogTrigger>
         <AlertDialogContent className="max-h-[90dvh] overflow-y-auto rounded-xl shadow-none [overflow-wrap:anywhere]">
@@ -124,19 +123,19 @@ function RecyclingAction({ device, onRecorded }: DeviceProps) {
 function DeviceRow({ device, onRecorded }: DeviceProps) {
   const Icon = icons[device.type]
   return (
-    <li className="py-6">
-      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3">
-        <span className="row-span-2 rounded-lg bg-card p-3 text-primary"><Icon className="size-6" aria-hidden /></span>
-        <h2 className="text-xl font-semibold">{device.name}</h2>
-        <span className={`font-semibold capitalize ${statusColors[device.status]}`}>{device.status}</span>
-        <p className="col-span-2 text-sm text-muted-foreground">Last update {formatDate(device.lastCheck)}</p>
+    <li className="device-record">
+      <div className="device-record-heading">
+        <span className="device-specimen"><Icon aria-hidden="true" /></span>
+        <div className="device-record-title"><h3>{device.name}</h3></div>
+        <span className={`device-status device-status-${device.status}`}><span aria-hidden="true" />{device.status}</span>
       </div>
-      <dl className="my-5 grid grid-cols-2 gap-4 tabular-nums sm:grid-cols-4 sm:pl-15">
-        <div><dt className="text-sm text-muted-foreground">Health</dt><dd className="font-semibold">{device.health}%</dd></div>
-        <div><dt className="text-sm text-muted-foreground">Battery health</dt><dd className="font-semibold">{device.batteryHealth == null ? "Unavailable" : `${device.batteryHealth}%`}</dd></div>
-        <div><dt className="text-sm text-muted-foreground">Performance</dt><dd className="font-semibold">{device.performanceScore}/100</dd></div>
-        <div><dt className="text-sm text-muted-foreground">Estimated life left</dt><dd className="font-semibold">{device.eolPrediction}</dd></div>
+      <dl className="device-measurements">
+        <div><dt>Overall health</dt><dd>{device.health}%</dd></div>
+        <div><dt>Battery health</dt><dd>{device.batteryHealth == null ? "Unavailable" : `${device.batteryHealth}%`}</dd></div>
+        <div><dt>Performance</dt><dd>{device.performanceScore}<span> / 100</span></dd></div>
+        <div><dt>Life estimate</dt><dd>{device.eolPrediction}</dd></div>
       </dl>
+      <div className="device-record-footer"><p>Last device update · {formatDate(device.lastCheck)}</p><span>Reported values / estimates</span></div>
       <RecyclingAction device={device} onRecorded={onRecorded} />
     </li>
   )
@@ -159,8 +158,10 @@ export default function EcoCoinDashboard() {
 
   if (error) return <AccountError message={error} />
   if (!initial) return (
-    <main className="grid min-h-dvh place-content-center justify-items-center gap-3 text-primary" role="status">
-      <Loader2 className="size-6 animate-spin" aria-hidden />Loading devices…
+    <main className="owner-loading" role="status">
+      <Brand />
+      <Loader2 className="size-6 animate-spin" aria-hidden />
+      <span>Opening your device record…</span>
     </main>
   )
   return <OwnerDashboard key={initial.user._id} initial={initial} />
@@ -168,9 +169,12 @@ export default function EcoCoinDashboard() {
 
 function AccountError({ message }: { message: string }) {
   return (
-    <main className="grid min-h-dvh place-content-center justify-items-center gap-4 p-5">
-      <p role="alert">{message}</p>
-      <Button onClick={() => window.location.reload()}>Reload account</Button>
+    <main className="account-status-page">
+      <Brand />
+      <div><h1>Your record didn’t open.</h1>
+        <p role="alert">{message}</p>
+        <Button onClick={() => window.location.reload()}>Try again</Button>
+      </div>
     </main>
   )
 }
@@ -346,12 +350,13 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
 
   return (
     <div className="min-h-dvh [overflow-wrap:anywhere]">
-      <header className="border-b bg-card">
-        <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-5 py-4 sm:px-8">
+      <a className="app-skip-link" href="#owner-main">Skip to your account</a>
+      <header className="owner-header">
+        <div className="owner-header-inner">
           <Brand />
-          <div className="flex min-w-0 items-center gap-2 sm:gap-4">
-            <Button variant="ghost" className="hidden h-11 text-base text-primary sm:inline-flex" onClick={() => showHistory()}>
-              <Coins aria-hidden />{user.totalEcoCoins} Eco-Coins
+          <div className="owner-header-actions flex min-w-0 items-center gap-2 sm:gap-4">
+            <Button variant="ghost" className="owner-balance" aria-label={`View points history, ${user.totalEcoCoins} Eco-Coins`} onClick={() => showHistory()}>
+              <Coins aria-hidden /><span className="owner-balance-value">{user.totalEcoCoins}</span><span className="owner-balance-unit">Eco-Coins</span><ArrowRight aria-hidden className="owner-balance-arrow" />
             </Button>
             <Button variant="ghost" size="icon" className="relative size-11" aria-label="Show notifications" onClick={() => { selectTab("devices"); setShowAlerts(true) }}>
               <Bell className="size-5" aria-hidden />
@@ -359,21 +364,54 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
             </Button>
             <AccountSettings user={user} onRecoveryChange={recovery => setDashboardData(current => ({ ...current, user: { ...current.user, recovery } }))} />
           </div>
-          <div className="col-span-2 flex justify-between gap-3 text-sm sm:hidden"><span className="truncate">{user.name}</span><span className="shrink-0 font-semibold text-primary">{user.totalEcoCoins} Eco-Coins</span></div>
         </div>
       </header>
-      <main className="mx-auto max-w-5xl px-5 pb-16 sm:px-8">
-        <Tabs value={activeTab} onValueChange={selectTab} className="gap-8 sm:gap-10">
-          <TabsList aria-label="Account" className="h-14 w-full justify-start gap-5 rounded-none border-b bg-transparent p-0 sm:gap-8 [&>button]:flex-none [&>button]:rounded-none [&>button]:border-0 [&>button]:border-b-2 [&>button]:px-0 [&>button]:text-base [&>button]:text-muted-foreground [&>button[data-state=active]]:border-primary [&>button[data-state=active]]:text-primary [&>button[data-state=active]]:shadow-none">
+      <main id="owner-main" className="owner-main" tabIndex={-1}>
+        <section className="return-route" aria-labelledby="return-route-title">
+          <div className="return-route-copy">
+            <h1 id="return-route-title">Keep the useful <em>things in play.</em></h1>
+            <p className="return-route-lede">Register your gear. Report recycling for points toward evaluation offers.</p>
+            <p className="return-route-truth">You report recycling; we don’t collect devices or verify. Offers are evaluations; redemption is a receipt, not delivery.</p>
+          </div>
+          <ol className="return-route-map" aria-label="How Eco-Coin works">
+            <li className="route-stop route-stop-device">
+              <span className="route-stop-number" aria-hidden="true">01</span>
+              <Smartphone aria-hidden="true" />
+              <strong>Your gear</strong>
+              <span className="route-stop-note">Registered</span>
+            </li>
+            <li className="route-stop route-stop-report">
+              <span className="route-stop-number" aria-hidden="true">02</span>
+              <span className="route-stop-stamp" aria-hidden="true"><Recycle /></span>
+              <strong>You report</strong>
+              <span className="route-stop-note">After recycling</span>
+            </li>
+            <li className="route-stop route-stop-points">
+              <span className="route-stop-number" aria-hidden="true">03</span>
+              <Coins aria-hidden="true" />
+              <strong>Points</strong>
+              <span className="route-stop-note">In your account</span>
+            </li>
+            <li className="route-stop route-stop-offer">
+              <span className="route-stop-number" aria-hidden="true">04</span>
+              <ArrowRight aria-hidden="true" />
+              <strong>Offers</strong>
+              <span className="route-stop-note">Evaluation only</span>
+            </li>
+          </ol>
+        </section>
+        <Tabs value={activeTab} onValueChange={selectTab} className="owner-tabs">
+          <TabsList aria-label="Account" className="owner-tablist">
             <TabsTrigger value="devices">Devices</TabsTrigger>
             <TabsTrigger value="history" ref={historyTab}>History</TabsTrigger>
-            <TabsTrigger value="rewards">Rewards{pendingRedemption && <span className="size-2 rounded-full bg-amber-700"><span className="sr-only"> pending</span></span>}</TabsTrigger>
+            <TabsTrigger value="rewards">Offers{pendingRedemption && <span className="pending-mark"><span className="sr-only"> pending</span></span>}</TabsTrigger>
           </TabsList>
           <TabsContent value="devices">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <h1 className="font-serif text-3xl font-bold tracking-tight max-[360px]:text-2xl sm:text-4xl">My devices</h1>
+            <div className="owner-section-heading">
+              <div><h2>Devices on the route</h2><p>Check device readings and record recycling once it’s done.</p></div>
               <RegisterDevice ownerId={ownerId} onSuccess={fetchDashboardData} />
             </div>
+            <p className="owner-data-note">Health and performance start at 100 until the device reports them. Life left is an estimate.</p>
             {(showAlerts || !!notifications?.length || notificationsError) && (
               <section aria-label="Device alerts" className="mt-6 rounded-xl bg-card px-5 py-3">
                 <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">Device alerts</h2>
@@ -390,14 +428,13 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
             )}
             {devices.length ? (
               <>
-                <p className="mt-3 max-w-prose text-muted-foreground">{devices.length} active · Health and performance start at 100 until the device reports them. Lifespan is an estimate.</p>
-                <ul className="mt-6 divide-y border-y">{devices.map(device => <DeviceRow key={device._id} device={device} onRecorded={onRecorded} />)}</ul>
+                <ul className="device-record-list">{devices.map(device => <DeviceRow key={device._id} device={device} onRecorded={onRecorded} />)}</ul>
               </>
             ) : (
-              <div className="mt-7 flex flex-col gap-5 rounded-xl bg-card p-6 sm:flex-row sm:items-center sm:gap-7 sm:p-10">
+              <div className="owner-empty">
                 {recycledDevices.length ? <CheckCircle className="size-12 shrink-0 text-primary" aria-hidden /> : <ScanLine className="size-12 shrink-0 text-primary" aria-hidden />}
                 <div>
-                  <h2 className="text-xl font-semibold">{recycledDevices.length ? "No active devices" : "Start with a manufacturer code"}</h2>
+                  <h3>{recycledDevices.length ? "No active devices" : "Nothing on the route yet."}</h3>
                   {recycledDevices.length ? <Button variant="link" className="h-11 px-0 text-base" onClick={() => showHistory()}>View recycling history</Button> :
                     <p className="mt-1 max-w-prose text-muted-foreground">Choose Add device to enter the code or scan its QR. You’ll see the device’s condition here and the points you earned in History.</p>}
                 </div>
@@ -405,17 +442,17 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
             )}
           </TabsContent>
           <TabsContent value="history">
-            <h1 className="font-serif text-3xl font-bold tracking-tight sm:text-4xl">History</h1>
+            <div className="owner-section-heading"><div><h2>Points, with a paper trail.</h2><p>Every entry belongs to this account.</p></div></div>
             {confirmation && <p role="status" className="mt-4 flex items-start gap-2 font-semibold text-primary">
               <CheckCircle aria-hidden className="mt-0.5 size-5 shrink-0" />{confirmation}
             </p>}
-            <div className="mt-8 grid gap-10 md:grid-cols-[3fr_2fr]">
+            <div className="history-layout">
               <section>
-                <h2 className="text-xl font-semibold">Points and receipts</h2>
+                <h3 className="owner-subhead">Points and receipts</h3>
                 <p className="mt-1 text-muted-foreground">Balance · {user.totalEcoCoins} Eco-Coins</p>
-                <ul aria-label="Points history" className="mt-4 divide-y border-t tabular-nums">
+                <ul aria-label="Points history" className="history-ledger">
                   {recentTransactions.map(item => (
-                    <li key={item._id} className="grid grid-cols-[minmax(0,1fr)_max-content] items-start gap-4 py-4">
+                    <li key={item._id} className="history-entry">
                       <div className="min-w-0">
                         <p>{item.description}</p>
                         <p className="text-sm text-muted-foreground">{formatDate(item.timestamp)}</p>
@@ -442,9 +479,9 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
                 <p className="sr-only" role="status">Showing {recentTransactions.length} entries.</p>
               </section>
               <section>
-                <h2 className="text-xl font-semibold">Recycling records</h2>
+                <h3 className="owner-subhead">Recycling records</h3>
                 <p className="mt-1 text-muted-foreground">{user.devicesRecycled} recorded · {user.co2Saved} kg estimated CO₂ savings</p>
-                <ul className="mt-4 divide-y border-t">
+                <ul className="recycling-ledger">
                   {recycledDevices.map(device => (
                     <li key={device._id} className="flex items-center gap-3 py-4">
                       <Recycle className="size-5 shrink-0 text-primary" aria-hidden />
@@ -458,10 +495,10 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
             </div>
           </TabsContent>
           <TabsContent value="rewards">
-            <h1 className="font-serif text-3xl font-bold tracking-tight sm:text-4xl">Rewards</h1>
-            <div className="mt-8 grid gap-10 md:grid-cols-[3fr_2fr]">
+            <div className="owner-section-heading offers-heading"><div><h2>Points can open an offer.</h2><p>Evaluation listings only. Redemption does not confirm delivery of a product or donation.</p></div><div className="offers-balance"><span>YOUR BALANCE</span><strong>{user.totalEcoCoins}</strong><small>Eco-Coins · nontransferable</small></div></div>
+            <div className="history-layout offers-layout">
               <section>
-                <h2 className="text-xl font-semibold">Evaluation offers</h2>
+                <h3 className="owner-subhead">Evaluation offers</h3>
                 <p className="mt-1 text-muted-foreground">Redeeming deducts points and creates a receipt. No goods, discounts or donations are delivered.</p>
                 {(intentError || redemptionError) && <p className="mt-4 text-destructive" role="alert">{intentError || redemptionError}</p>}
                 {rewardsError && <div className="mt-4" role="alert">{rewardsError}<Button variant="link" onClick={fetchRewards}>Retry catalog</Button></div>}
@@ -474,19 +511,19 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
                   </>}
                 </div>}
                 {!rewardsError && !rewards?.length && <p role="status" className="mt-6 text-muted-foreground">{rewards ? "No offers available." : "Loading offers…"}</p>}
-                <ul className="mt-5 divide-y border-t">
+                <ul className="offers-list">
                   {rewards?.map(reward => (
-                    <li key={reward._id} className="space-y-2 py-5">
-                      <h3 className="text-lg font-semibold">{reward.title}</h3>
-                      <p className="text-muted-foreground">{reward.description}</p>
-                      <Button className="mt-2 h-auto min-h-11 max-w-full whitespace-normal" aria-label={`Redeem ${reward.title} for ${reward.costInCoins} Eco-Coins`} onClick={() => handleRedeem(reward)} disabled={redeeming || !!pendingRedemption || !!intentError || user.totalEcoCoins < reward.costInCoins}>Redeem for {reward.costInCoins} Eco-Coins</Button>
+                    <li key={reward._id}>
+                      <h3>{reward.title}</h3>
+                      <p>{reward.description}</p>
+                      <Button className="offer-redeem" aria-label={`Redeem ${reward.title} for ${reward.costInCoins} Eco-Coins`} onClick={() => handleRedeem(reward)} disabled={redeeming || !!pendingRedemption || !!intentError || user.totalEcoCoins < reward.costInCoins}>Redeem for {reward.costInCoins} Eco-Coins</Button>
                     </li>
                   ))}
                 </ul>
               </section>
               <section>
-                <h2 className="text-xl font-semibold">Points earned</h2>
-                <dl className="mt-4 divide-y border-y tabular-nums [&>div]:flex [&>div]:justify-between [&>div]:gap-3 [&>div]:py-3 [&_dd]:font-semibold">
+                <h3 className="owner-subhead">Points earned</h3>
+                <dl className="earning-ledger">
                   <div><dt>This month</dt><dd>{earnings.thisMonth}</dd></div>
                   <div><dt>Last month</dt><dd>{earnings.lastMonth}</dd></div>
                   <div><dt>All time</dt><dd>{earnings.allTime}</dd></div>

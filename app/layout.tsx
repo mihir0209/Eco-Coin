@@ -5,8 +5,8 @@ import "@fontsource-variable/source-sans-3"
 import "./globals.css"
 
 export const metadata: Metadata = {
-  title: "Eco-Coin | Devices and recycling",
-  description: "Register devices, review reported health, record recycling and redeem Eco-Coins.",
+  title: "Eco-Coin — keep the useful things in play",
+  description: "A personal device record for reported health, owner-entered recycling history and evaluation points.",
 }
 
 export default function RootLayout({

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { readdirSync } = require('node:fs');
+const { mkdirSync, readdirSync } = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require('playwright');
@@ -12,6 +12,7 @@ const { chromium } = require('playwright');
 const authority = '127.0.0.1';
 const port = 3210;
 const url = `http://${authority}:${port}/lifecycle-research`;
+const screenshotDirectory = process.argv.includes('--screenshots') ? path.resolve(__dirname, '..', '.impeccable', 'review') : null;
 let child;
 let childExit;
 let browser;
@@ -93,7 +94,19 @@ async function main() {
   await page.getByRole('button', { name: /Cell RW9/ }).waitFor();
   await page.getByRole('table', { name: /Every plotted observation and its source index for NASA cell RW9/ }).waitFor();
   await page.getByRole('slider', { name: /As-of origin/ }).waitFor();
+  if (screenshotDirectory) {
+    mkdirSync(screenshotDirectory, { recursive: true });
+    await page.screenshot({ path: path.join(screenshotDirectory, 'research-desktop.png'), fullPage: true, animations: 'disabled' });
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.screenshot({ path: path.join(screenshotDirectory, width === 320 ? 'research-narrow.png' : 'research-mobile.png'), fullPage: true, animations: 'disabled' });
+    }
+    await page.setViewportSize({ width: 1240, height: 1100 });
+  }
   await page.getByRole('button', { name: /New lab notebook/ }).click();
+  if (screenshotDirectory) {
+    await page.screenshot({ path: path.join(screenshotDirectory, 'research-notebook-entry.png'), fullPage: true, animations: 'disabled' });
+  }
 
   const name = `Smoke bench ${randomUUID().slice(0, 6)}`;
   await page.getByLabel('Specimen label').fill(name);
@@ -103,6 +116,9 @@ async function main() {
   await page.getByRole('button', { name: 'Save notebook and baseline' }).click();
   await page.getByRole('heading', { name, exact: true }).waitFor();
   await waitForNotebookCount(page, 1);
+  if (screenshotDirectory) {
+    await page.screenshot({ path: path.join(screenshotDirectory, 'research-notebook-record.png'), fullPage: true, animations: 'disabled' });
+  }
 
   const capacities = ['2450', '2400', '2300', '2250', '2000'];
   for (const [index, capacity] of capacities.entries()) {
@@ -139,15 +155,38 @@ async function main() {
   assert.equal(browserFetches.some((requestUrl) => requestUrl.pathname.startsWith('/api/')), false);
   assert.equal(browserFetches.some((requestUrl) => requestUrl.origin !== `http://${authority}:${port}`), false);
 
-  await page.setViewportSize({ width: 360, height: 800 });
-  const pageOverflows = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
-  assert.equal(pageOverflows, false, 'the workbench must not have page-level overflow at 360 CSS px');
+  for (const width of [320, 360, 390, 768, 1240]) {
+    await page.setViewportSize({ width, height: width < 400 ? 844 : 1000 });
+    const layout = await page.evaluate(() => {
+      const text = [...document.querySelectorAll('.research-header-meta, .rail-section-heading, .section-subtitle, .selected-source-hash, .model-name, .status-pill, .research-footer')]
+        .find(element => parseFloat(getComputedStyle(element).fontSize) < 12);
+      const target = [...document.querySelectorAll('.specimen-button, .notebook-list-button, .notebook-list-pagination button, .source-details summary, .new-notebook-button, .model-choice-row button, .origin-stepper button, .quiet-icon-button, .danger-icon-button, .primary-action, .secondary-action, .danger-action')]
+        .find(element => { const box = element.getBoundingClientRect(); return box.width > 0 && (box.width < 44 || box.height < 44); });
+      return {
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        text: text?.innerText ?? null,
+        target: target?.innerText || target?.getAttribute('aria-label') || null,
+      };
+    });
+    assert.equal(layout.overflow, false, `the workbench must not have page-level overflow at ${width} CSS px`);
+    assert.equal(layout.text, null, `research metadata must be at least 12px at ${width} CSS px`);
+    assert.equal(layout.target, null, `research actions must be 44px at ${width} CSS px`);
+  }
   await page.setViewportSize({ width: 1240, height: 1100 });
 
   await page.reload({ waitUntil: 'networkidle' });
   await page.getByRole('heading', { name: /What does the measured series say/ }).waitFor();
   await page.getByRole('button', { name }).waitFor();
   assert.equal(await page.locator('.local-indicator').count(), 1);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('skip-link')), true);
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'research-main');
+  const focusStyle = await page.evaluate(() => {
+    const { outlineStyle, outlineWidth } = getComputedStyle(document.activeElement);
+    return outlineStyle !== 'none' && outlineWidth !== '0px';
+  });
+  assert.equal(focusStyle, true, 'skip-link destination retains a visible keyboard focus outline');
   await page.getByRole('button', { name }).click();
   await page.getByRole('heading', { name, exact: true }).waitFor();
 
@@ -158,7 +197,7 @@ async function main() {
 
   await browser.close();
   browser = null;
-  process.stdout.write(`Lifecycle workbench smoke passed (disabled=404, preview=404, lab append persisted, local requests only, viewport=360px).\n`);
+  process.stdout.write(`Lifecycle workbench smoke passed (disabled=404, preview=404, lab append persisted, local requests only, no overflow and readable 44px targets at 320/360/390/768/1240px).\n`);
 }
 
 async function cleanup() {

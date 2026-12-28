@@ -99,10 +99,10 @@ export function RegisterDevice({ ownerId, onSuccess }: RegisterDeviceProps) {
 
   return (
     <Dialog open={open} onOpenChange={(value) => { if (!busy.current) setOpen(value); }}>
-      <DialogTrigger asChild><Button className="h-11 text-base"><Plus aria-hidden />Add device</Button></DialogTrigger>
-      <DialogContent>
+      <DialogTrigger asChild><Button className="register-device-trigger h-11 text-base"><Plus aria-hidden />Add device</Button></DialogTrigger>
+      <DialogContent className="account-dialog">
         <DialogHeader>
-          <DialogTitle className="font-serif text-2xl">{successData ? "Device added" : "Add device"}</DialogTitle>
+          <DialogTitle>{successData ? "Device added" : "Add device"}</DialogTitle>
           <DialogDescription>{successData ? "Your points are listed in History." : "Use the single-use code from your manufacturer."}</DialogDescription>
         </DialogHeader>
         {error && <p className="text-destructive" role="alert">{error}</p>}
