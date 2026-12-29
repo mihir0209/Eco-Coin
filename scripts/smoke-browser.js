@@ -148,6 +148,8 @@ async function layouts(page, view) {
       register: { 1440: 'registration-desktop.png' },
       login: { 375: 'login-mobile.png' },
       account: { 1440: 'account-settings-dialog.png' },
+      landing: { 375: 'landing-mobile.png', 1440: 'landing-desktop.png' },
+      owner: { 375: 'owner-mobile.png', 1440: 'owner-desktop.png' },
       history: { 1440: 'history-desktop.png' },
       rewards: { 1440: 'offers-desktop.png' },
     }[view] || {})[width];
@@ -173,7 +175,7 @@ async function enterAccount(page, origin, email, password, name) {
   await field(page, 'Password').fill(password);
   if (name) await field(page, 'Confirm password').fill(password);
   await button(page, name ? 'Create account' : 'Sign in').click();
-  await heading(page, 'Devices on the route');
+  await heading(page, 'Your record, thread by thread.');
   await tab(page, 'Devices').waitFor();
 }
 
@@ -218,6 +220,12 @@ async function run({ start, db, code, rewardId, signal }) {
       tab.setDefaultTimeout(10000);
       tab.on('pageerror', error => errors.push(error.name));
     }
+    step = 'checking the anonymous public landing route';
+    await page.goto(origin);
+    await page.locator('#landing-title').waitFor();
+    assert.equal(await page.getByRole('link', { name: 'Create your record' }).count(), 2);
+    assert.equal(await page.getByText(/You enter it\. Eco-Coin doesn’t collect or verify a handoff/).count(), 1);
+    await layouts(page, 'landing');
     step = 'checking the shared registration budget';
     await sharedLimit(second.request, origin);
     await second.clearCookies();
@@ -367,8 +375,8 @@ async function run({ start, db, code, rewardId, signal }) {
     const sameOwnerTab = await first.newPage();
     sameOwnerTab.setDefaultTimeout(10000);
     sameOwnerTab.on('pageerror', error => errors.push(error.name));
-    await sameOwnerTab.goto(origin);
-    await heading(sameOwnerTab, 'Devices on the route');
+    await sameOwnerTab.goto(`${origin}/account`);
+    await heading(sameOwnerTab, 'Your record, thread by thread.');
     await tab(sameOwnerTab, 'Offers').click();
     const sameOffer = cost => button(sameOwnerTab, `Redeem Evaluation receipt only for ${cost} Eco-Coins`);
     await sameOffer(50).waitFor();
@@ -529,6 +537,8 @@ async function run({ start, db, code, rewardId, signal }) {
     await settings(page);
     await button(page, 'Create recovery code').waitFor();
     await button(page, 'Close').click();
+    await tab(page, 'Devices').click();
+    await layouts(page, 'owner');
     step = 'confirming the original receipt after recovery';
     await tab(page, 'Offers').click();
     const [retry] = await Promise.all([page.waitForResponse('**/api/rewards/redeem'), button(page, 'Retry pending redemption').click()]);
@@ -562,6 +572,25 @@ async function run({ start, db, code, rewardId, signal }) {
     assert.equal(await page.locator('details[open] dd').first().innerText(), settled.transactionId);
     assert.equal(await page.locator('details[open] dd').last().innerText(), settled.receiptHash);
     await layouts(page, 'history-pagination');
+    step = 'checking the scoped operator workspaces';
+    await db.collection('users').updateOne({ _id: owner._id }, { $set: { isAdmin: true } });
+    await page.goto(`${origin}/operator`);
+    await heading(page, 'Operations');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.screenshot({ path: join(reviewScreenshots || join(__dirname, '..', '.impeccable', 'review'), 'operator-desktop.png'), animations: 'disabled', fullPage: true });
+    await page.locator('.operator-nav button').nth(1).click();
+    await heading(page, 'Evaluation listings');
+    await page.locator('.operator-nav button').nth(2).click();
+    await heading(page, 'Retired records');
+    await page.getByLabel('Allowlisted historical collection').waitFor();
+    await page.locator('.operator-nav button').nth(3).click();
+    await heading(page, 'Signed ledger integrity');
+    await page.setViewportSize({ width: 390, height: 740 });
+    await page.screenshot({ path: join(reviewScreenshots || join(__dirname, '..', '.impeccable', 'review'), 'operator-mobile.png'), animations: 'disabled', fullPage: true });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await db.collection('users').updateOne({ _id: owner._id }, { $unset: { isAdmin: 1 } });
+    await page.goto(`${origin}/account`);
+    await heading(page, 'Your record, thread by thread.');
     step = 'signing out all browsers';
     await enterAccount(other, origin, email, replacement);
     await settings(page);

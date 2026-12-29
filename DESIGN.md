@@ -1,45 +1,34 @@
 ---
-name: "Eco-Coin Field Guide"
-description: "A personal record for device care, owner-reported recycling, and evaluation points."
+name: "Eco-Coin Woven Device Record"
+description: "Source-labeled device readings, self-reported recycling, and nontransferable account points."
 colors:
-  pine: "#29372d"
-  pine-hover: "#3b4b3d"
-  ink: "#20251f"
-  pine-primary-foreground: "#f9f6eb"
-  paper: "#f3f0e5"
-  sheet: "#fbf9f0"
-  input-surface: "#fffef8"
-  input-edge: "#9fa496"
-  input: "#77796e"
-  stock: "#e7e5d9"
-  muted: "#e0ded2"
-  divider: "#c9c7ba"
-  deep-rule: "#aaa99b"
-  research-forest: "#405647"
-  pine-meta: "#e6e6da"
-  pine-soft-text: "#f5f2e6"
-  pine-route-note: "#edf0e4"
-  action-soft: "#ffb093"
-  muted-ink: "#50574d"
-  route-chartreuse: "#d7f263"
-  route-chartreuse-hover: "#cbe34f"
-  route-line: "#a5be65"
-  route-outline: "#99ac75"
-  route-stamp: "#ff875f"
+  midnight-ink: "#091722"
+  deep-blue-stock: "#102231"
+  weave-rule: "#536676"
+  cream-reading: "#f4efd9"
+  cream-strong: "#f7f1df"
+  muted-reading: "#c2c9c4"
+  gold: "#ddb845"
+  gold-hover: "#efcf63"
+  gold-label: "#d7b667"
+  dark-gold: "#aa852f"
+  owner-paper: "#e8ece9"
+  operator-paper: "#f4f5ef"
+  body-ink: "#122632"
+  body-muted: "#43525a"
+  focus-ink: "#8b6e22"
   action-persimmon: "#ed613a"
-  action-persimmon-hover: "#dc4d2a"
-  destructive: "#bd3b28"
-  research-grid: "#e8ece7"
   reference-cobalt: "#4269a8"
+  destructive: "#bd3b28"
 typography:
   display:
-    fontFamily: "Source Sans 3 Variable, sans-serif"
-    fontSize: "clamp(40px, 4.7vw, 60px)"
-    fontWeight: 760
-    lineHeight: 0.94
-    letterSpacing: "-0.04em"
+    fontFamily: "Host Grotesk Variable, Source Sans 3 Variable, sans-serif"
+    fontSize: "clamp(44px, 4.6vw, 66px)"
+    fontWeight: 700
+    lineHeight: 0.98
+    letterSpacing: "-0.045em"
   headline:
-    fontFamily: "Source Sans 3 Variable, sans-serif"
+    fontFamily: "Host Grotesk Variable, Source Sans 3 Variable, sans-serif"
     fontSize: "clamp(26px, 3vw, 39px)"
     fontWeight: 750
     lineHeight: 1.08
@@ -54,11 +43,6 @@ typography:
     fontSize: "14px"
     fontWeight: 400
     lineHeight: 1.5
-  data:
-    fontFamily: "Playfair Display Variable, Georgia, serif"
-    fontSize: "21px"
-    fontWeight: 500
-    lineHeight: 1.12
   label:
     fontFamily: "Source Sans 3 Variable, sans-serif"
     fontSize: "12px"
@@ -69,7 +53,6 @@ rounded:
   control: "1px"
   button: "2px"
   dialog: "2px"
-  small: "4px"
 spacing:
   xs: "4px"
   sm: "8px"
@@ -79,68 +62,65 @@ spacing:
   section: "32px"
 components:
   button-primary:
-    backgroundColor: "{colors.action-persimmon}"
-    textColor: "{colors.ink}"
+    backgroundColor: "{colors.gold}"
+    textColor: "{colors.midnight-ink}"
     rounded: "{rounded.button}"
     height: "45px"
-    padding: "0 17px"
+    padding: "0 18px"
   button-primary-hover:
-    backgroundColor: "{colors.action-persimmon-hover}"
+    backgroundColor: "{colors.gold-hover}"
   tab-indicator:
-    backgroundColor: "{colors.action-persimmon}"
+    backgroundColor: "{colors.gold}"
     height: "2px"
   input:
-    backgroundColor: "{colors.input-surface}"
-    textColor: "{colors.ink}"
+    backgroundColor: "#fffef8"
+    textColor: "{colors.body-ink}"
     rounded: "{rounded.control}"
     height: "44px"
-  route-diagram:
-    accentColor: "{colors.route-chartreuse}"
-    lineColor: "{colors.route-line}"
-    outlineColor: "{colors.route-outline}"
-  record-surface:
-    backgroundColor: "{colors.sheet}"
-    textColor: "{colors.ink}"
-    borderColor: "{colors.divider}"
+  woven-record:
+    backgroundColor: "{colors.deep-blue-stock}"
+    textColor: "{colors.cream-reading}"
+    borderColor: "{colors.weave-rule}"
   dialog:
-    backgroundColor: "{colors.sheet}"
-    textColor: "{colors.ink}"
+    backgroundColor: "#fbf9f0"
+    textColor: "{colors.body-ink}"
     rounded: "{rounded.dialog}"
     padding: "24px"
 ---
-
-# Design System: Eco-Coin Field Guide
+# Design System: Eco-Coin Woven Device Record
 
 ## Overview
 
-**Creative North Star: "The Neighborhood Tool-Library Field Guide"**
+**Creative North Star: "The Woven Device Record"**
 
-Eco-Coin reads like a useful record at a neighborhood service counter. Pine establishes the shell; warm recycled-stock tones make account and research records easy to read; a chartreuse route connects real owner actions; persimmon marks an action; and cobalt identifies references and receipts. Compact, expressive sans-serif headings give owner screens a confident welcome while dense tables and evidence notes stay restrained and direct.
+Eco-Coin reads like a device record unrolled over a dark, midnight-blue field. Closely spaced warp lines show that the four steps belong to one timeline; horizontal rules keep entries distinct. Gold identifies entry numbers, source labels, and actions. Cream carries the reading text. Operators use the same record language in a denser, neutral work surface.
 
-The visual system separates recorded events, device-reported measurements, owner-entered recycling reports, and estimates through ordinary labels and clear hierarchy. The research surface keeps its source, local-only boundary, experimental threshold, forecast unit, and limitations adjacent to its controls.
+The visual system labels account entries, device-reported measurements, owner-entered recycling, estimates, and ledger points by source. The owner workspace explains defaults and estimates next to the reading. Operator controls state their limitations near catalog, legacy-record, and integrity actions.
 
 **Key Characteristics:**
-- Workshop-counter palette and squared paper forms.
-- The four-stop route makes the owner-reporting step explicit.
-- Familiar tabs, forms, buttons, tables, and accessible dialogs.
-- Honest estimates and evidence boundaries stay legible.
+- Midnight ink, tightly spaced warp rules, and a gold weft.
+- Four chronological entries keep registration, device reports, recycling reports, and points visibly separate by source.
+- Familiar forms, tabs, buttons, tables, and accessible dialogs.
+- Reading defaults, estimates, nontransferable points, unfulfilled offers, and the limits of signed-ledger integrity remain legible.
 
 ## Colors
 
-The palette pairs dark pine with warm paper, chartreuse wayfinding, persimmon actions, and a quiet cobalt evidence mark.
+The landing and owner record palette pairs midnight ink and deep blue stock with cream reading text and muted gold.
 
 ### Primary
-- **Dark pine** (#29372d): account and research headers and the owner route surface.
-- **Route chartreuse** (#d7f263): the branded mark, active specimen, points stop, and route accents.
-- **Route line** (#a5be65) and **route outline** (#99ac75): dotted route connector and pine stop borders.
-- **Route stamp** (#ff875f): owner-report icon against its persimmon ring.
+- **Midnight ink** (#091722): the public and owner record ground.
+- **Deep-blue stock** (#102231): woven record panels and dark reading notes.
+- **Weave rule** (#536676): borders and horizontal thread dividers.
+- **Gold** (#ddb845): row numbers, source labels, and primary actions.
+- **Cream reading** (#f4efd9): primary text on the record ground.
+- **Muted reading** (#c2c9c4): supporting copy on dark surfaces.
+- **Dark pine** (#29372d): research and legacy surfaces that retain the field-guide system.
 
 ### Secondary
-- **Action persimmon** (#ed613a): primary actions, the owner-report marker, and the research-only banner.
-- **Soft owner report** (#ffb093): the owner-action label within the pine route.
+- **Action persimmon** (#ed613a): owner-side actions such as Add device and Record recycling.
 
 ### Tertiary
-- **Reference cobalt** (#4269a8): receipt and research accents, report notes, and focus indication.
+- **Reference cobalt** (#4269a8): receipt and research accents where they remain in the existing workbench.
 
 ### Neutral
 - **Field-guide ink** (#20251f): primary text and text on chartreuse or persimmon.
@@ -160,18 +140,18 @@ The palette pairs dark pine with warm paper, chartreuse wayfinding, persimmon ac
 - **Stock divider** (#c9c7ba): borders and rules.
 - **Research grid** (#e8ece7): understated plot grid lines.
 
-**The Evidence Color Rule.** Use cobalt for references and receipts. Keep action orange attached to an actionable control or an explicit research warning.
+**The Evidence Color Rule.** Gold identifies the woven record and actionable controls. Keep persimmon attached to owner-side actions. Never use either as evidence of a physical outcome.
 
 ## Typography
 
-**Display Font:** Source Sans 3 Variable (with system sans-serif fallback)
+**Display Font:** Host Grotesk Variable (with system sans-serif fallback)
 **Body Font:** Source Sans 3 Variable (with system sans-serif fallback)
 **Label/Mono Font:** Source Sans 3 Variable; use a system monospace stack only for hashes and source identifiers.
 
-**Character:** Bold, tightly tracked sans-serif headings make owner screens immediately welcoming. Body text is compact and highly legible; serif numerals in the research surface lend measured data a quieter editorial cadence.
+**Character:** Compact bold headings echo the selected record composition. Body copy remains plain and legible; monospaced ledger digits are reserved for hashes and source identifiers.
 
 ### Hierarchy
-- **Display** (weight 760, `clamp(40px, 4.7vw, 60px)`, line-height .94): the dashboard route statement.
+- **Display** (Host Grotesk, weight 700, 66px at the 1440px reference): the public record statement.
 - **Headline** (weight 750, `clamp(26px, 3vw, 39px)`, line-height 1.08): owner task and account-ledger headings.
 - **Title** (weight 720, 19px): device and record titles.
 - **Body** (weight 400, 13–15px, line-height 1.45–1.55): explanatory copy; keep long descriptions near 65–75 characters per line.
@@ -179,15 +159,17 @@ The palette pairs dark pine with warm paper, chartreuse wayfinding, persimmon ac
 
 ## Layout
 
-At desktop widths, center the owner workspace in a 1260px maximum-width container. Place the route statement and four equal route stops in a two-column hero; put owner tabs and the first device heading directly below. Keep record details dense but well separated, with tabular figures and plain, open ledgers.
+At the 1440×1020 desktop reference, keep the public navigation on a 1092px rule. The landing hero uses a 0.75/1.0 two-column split: the three-line statement on the left and a four-row woven record on the right. The source definitions begin immediately under the next horizontal rule. The owner record reuses the same weave above accessible device, history, and offer tabs. The operator workspace uses a compact role/sidebar rail and a wide, task-focused reading area.
 
-At 900px, reduce the two-column proportions to fit. At 720px, the route statement stacks above its four equal-width stops. At 390px and below, keep the wordmark, full points balance, notification, and account actions on one aligned row with 44px action targets; route notes give way to the four route labels. Keep local-only status and version metadata on a separate line in the research header on phones. Stack the research selection rail above the reading surface below 720px.
+At 1060px, tighten the desktop landing and operator columns. At 760px, stack the landing statement above the four-row thread and collapse operator navigation into a four-target bar. Keep source labels and record rows readable at 320px; never add horizontal scrolling.
 
 Use an 8px spacing rhythm: 8px within control groups, 12–16px between related items, and 24–32px between sections. Preserve touch targets of at least 44px for form controls and important actions.
 
 ## Elevation & Depth
 
-The interface is flat by default. Warm stock-on-paper tonal differences and thin rules establish grouping. Keep the soft, offset dialog shadow and the lighter research-panel shadow distinct; the chartreuse route is a connector, not a glow or a shadow effect.
+The interface is flat by default. Midnight ink, deep-blue stock, cream text, gold rules, and thin dividers establish grouping. Keep the soft, offset dialog shadow and the lighter research-panel shadow distinct; the woven grid is structure, not a glow or a shadow effect.
+
+The public record rows use a restrained 420ms downward unroll with staggered 70ms offsets when motion is allowed. Reduced-motion users receive the settled record immediately.
 
 ### Shadow Vocabulary
 - **Dialog** (`0 16px 60px rgb(21 28 21 / 22%)`): lifts account and action dialogs above their backdrop.
@@ -201,8 +183,8 @@ Use square edges for brand marks, route stops, records, tabs, and main work surf
 
 ### Buttons
 - **Shape:** squared with a 2px corner.
-- **Primary:** persimmon with ink text, a minimum 45px height, and 17px horizontal padding.
-- **Hover / Focus:** darken the action surface on hover. Show a clear 2px cobalt or pine focus outline with offset.
+- **Primary:** gold with midnight-ink text, a minimum 45px height, and 18px horizontal padding.
+- **Hover / Focus:** lighten the gold action surface on hover. Show a clear 2px gold or dark-gold focus outline with offset.
 - **Secondary / Ghost:** retain familiar outlines and text affordances on paper; balance and account controls stay readable on pine.
 
 ### Forms and dialogs
@@ -210,7 +192,7 @@ Use square edges for brand marks, route stops, records, tabs, and main work surf
 - Dialogs use a solid reading-sheet background and a subdued backdrop. Keep task copy and error recovery inside the dialog.
 
 ### Tabs and route
-- Tabs retain familiar labels and keyboard behavior, with a persimmon underline on the selected tab.
+- Tabs retain familiar labels and keyboard behavior, with a gold underline on the selected tab.
 - The four route stops retain their order and names. Stop two explicitly reads “You report.” Never use the route to suggest Eco-Coin verified a handoff.
 
 ### Records and research
@@ -223,5 +205,5 @@ Use square edges for brand marks, route stops, records, tabs, and main work surf
 - Do label points as nontransferable and evaluation offers as unfulfilled listings.
 - Do honor keyboard focus, reduced motion, and phone-width layouts.
 - Don't imply collection, independently verified recycling, delivered rewards, cryptocurrency, or real-world product-life predictions.
-- Don't add an administrative dashboard for API/operator workflows.
+- Don't turn the operator workspace into owner lookup, device lookup, or individual account history.
 - Don't use a decorative halo, dense all-caps labeling, or generic nested-card scaffolds in place of a clear task hierarchy.

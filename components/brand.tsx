@@ -1,11 +1,9 @@
-import { Recycle } from "lucide-react"
-
-export function Brand({ showEdition = true }: { showEdition?: boolean }) {
+export function Brand({ showEdition = true, wordmarkOnly = false }: { showEdition?: boolean; wordmarkOnly?: boolean }) {
   return (
     <span className="brand-lockup">
-      <span className="brand-mark"><Recycle aria-hidden="true" /></span>
+      {!wordmarkOnly && <span className="brand-mark" aria-hidden="true"><span className="brand-weave" /></span>}
       <span className="brand-wordmark">eco<span>—</span>coin</span>
-      {showEdition && <span className="brand-edition">FIELD GUIDE<br />No. 01</span>}
+      {!wordmarkOnly && showEdition && <span className="brand-edition" aria-hidden="true">DEVICE RECORD<br />EDITION 01</span>}
     </span>
   )
 }

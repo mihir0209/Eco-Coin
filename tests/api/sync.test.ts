@@ -168,9 +168,15 @@ describe('Atomic device sync API', () => {
     const owned = await GET(await ownerRequest(String(owner._id), path));
     expect(owned.status).toBe(200);
     expect((await owned.json()).data.count).toBe(2);
+    expect((await Device.findById(device._id).orFail()).measurementsReportedAt).toBeInstanceOf(Date);
     const empty = await GET(await ownerRequest(String(other._id), '/api/sync'));
     expect((await empty.json()).data.entries).toEqual([]);
     const privileged = await GET(await ownerRequest(String(admin._id), '/api/sync'));
-    expect((await privileged.json()).data.ledgerIntegrity.valid).toBe(true);
+    const adminData = (await privileged.json()).data;
+    expect(adminData.ledgerIntegrity.valid).toBe(true);
+    expect(adminData.count).toBeUndefined();
+    expect(adminData.entries).toBeUndefined();
+    expect((await GET(await ownerRequest(String(admin._id), path))).status).toBe(400);
+    expect((await GET(await ownerRequest(String(admin._id), '/api/sync?limit=1'))).status).toBe(400);
   });
 });

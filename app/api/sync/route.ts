@@ -84,6 +84,7 @@ export const POST = apiRoute('/api/sync', async request => {
         coinsAwarded = recycled.coinsAwarded;
       } else {
         const update: Record<string, number | string | Date> = { lastCheck: new Date(event.timestamp) };
+        if (event.type === 'telemetry' || event.type === 'health_check') update.measurementsReportedAt = new Date(event.timestamp);
         for (const [key, value] of Object.entries(event.payload)) update[key] = value;
         if (typeof event.payload.health === 'number') {
           update.status = event.payload.health < 25 ? 'critical' : event.payload.health < 50 ? 'warning' : 'good';
@@ -114,6 +115,9 @@ export const POST = apiRoute('/api/sync', async request => {
 
 export const GET = apiRoute('/api/sync', async request => {
   const user = await requireUser(request);
+  if (user.isAdmin && [...request.nextUrl.searchParams.keys()].length > 0) {
+    throw new ApiError(400, 'Operator ledger review does not support event-level filters');
+  }
   const deviceId = request.nextUrl.searchParams.get('deviceId');
   const query: { deviceId?: string | { $in: string[] } } = {};
   if (deviceId) {
@@ -125,9 +129,21 @@ export const GET = apiRoute('/api/sync', async request => {
     const devices = await Device.find({ userId: user._id }).select('_id');
     query.deviceId = { $in: devices.map((device) => String(device._id)) };
   }
+  if (user.isAdmin) {
+    let ledgerIntegrity: { status: 'empty' | 'valid' | 'invalid' | 'unknown'; valid: boolean | null; verifiedCount: number | null; error?: string; brokenSequence?: number };
+    try {
+      const result = await verifyLedgerIntegrity();
+      const consistentHead = result.error?.startsWith('Audit head') !== true;
+      ledgerIntegrity = { ...result, status: result.valid && consistentHead ? result.verifiedCount ? 'valid' : 'empty' : 'invalid', valid: result.valid && consistentHead };
+    } catch {
+      ledgerIntegrity = { status: 'unknown', valid: null, verifiedCount: null, error: 'Ledger integrity could not be checked.' };
+    }
+    return NextResponse.json({ success: true, data: {
+      ledgerIntegrity,
+    } }, { headers: { 'Cache-Control': 'no-store' } });
+  }
   const entries = await AuditLedger.find(query).sort({ sequence: -1 }).limit(50);
   return NextResponse.json({ success: true, data: {
     entries, count: entries.length,
-    ...(user.isAdmin ? { ledgerIntegrity: await verifyLedgerIntegrity() } : {}),
-  } });
+  } }, { headers: { 'Cache-Control': 'no-store' } });
 });

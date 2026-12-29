@@ -95,7 +95,9 @@ The browser uses relative URLs. Send JSON objects with `Content-Type: applicatio
 | `GET /api/rewards` | Read active offers with valid prices. Pass `id` to read one offer. |
 | `POST`, `PUT`, `DELETE /api/rewards` | Administrators can create, edit or deactivate an offer. Send `costInCoins` as a nonnegative safe integer, including zero. Use `id` in the update body or the delete query. |
 | `POST /api/rewards/redeem` | New browser requests send `{ rewardId, idempotencyKey, expectedOwnerId, expectedCost }`; retry the same key and displayed price. A changed price returns `412` without a debit. Older clients may omit `expectedCost`; explicit `null` only checks for an existing receipt. |
-| `POST /api/sync`, `GET /api/sync` | Submit a signed device batch or read audit entries as the owner or administrator. See [the sync contract](FOUNDATION.md#device-credentials-and-synchronization). |
+| `POST /api/sync`, `GET /api/sync` | Submit a signed device batch or read an owner-scoped ledger. Administrator `GET` returns aggregate global integrity status only and accepts no filters. See [the sync contract](FOUNDATION.md#device-credentials-and-synchronization). |
+
+Administrators use `/operator` for evaluation offer management, allowlisted historical dispositions and global ledger-integrity status. The operator workspace does not provide owner lookup, device lookup or individual account history. See [operator request contracts](ONBOARDING.md#retirement-operator-request-contract).
 
 Authentication limits are shared across instances using MongoDB. A `429` response includes `Retry-After` in seconds. See [identity and sessions](FOUNDATION.md#identity-and-sessions) for the attempt budgets.
 

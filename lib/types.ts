@@ -6,6 +6,7 @@ const timestamp = z.string().datetime({ offset: true });
 const timestamps = { createdAt: timestamp.optional(), updatedAt: timestamp.optional() };
 export const userSchema = z.object({
   _id: id, name: z.string(), email: z.string(), avatar: z.string().optional(),
+  workspace: z.enum(['account', 'operator']),
   recovery: z.enum(['off', 'enabled', 'unavailable']),
   totalEcoCoins: z.number().finite(), devicesOwned: z.number().int().nonnegative(),
   devicesRecycled: z.number().int().nonnegative(), co2Saved: z.number().finite(), ...timestamps,
@@ -16,7 +17,7 @@ export const deviceSchema = z.object({
   type: z.enum(['smartphone', 'laptop', 'monitor', 'tablet', 'smartwatch', 'desktop', 'other']),
   health: z.number().finite(), eolPrediction: z.string(), ecoCoins: z.number().finite().nullable(),
   status: z.enum(['good', 'warning', 'critical']), lastCheck: timestamp,
-  batteryHealth: z.number().finite().optional(), performanceScore: z.number().finite(),
+  measurementsReportedAt: timestamp.optional(), batteryHealth: z.number().finite().optional(), performanceScore: z.number().finite(),
   isRecycled: z.boolean(), recycledAt: timestamp.optional(), ...timestamps,
 });
 export type Device = z.infer<typeof deviceSchema>;
@@ -48,6 +49,39 @@ export const dashboardSchema = z.object({
   earnings: z.object({ thisMonth: z.number().finite(), lastMonth: z.number().finite(), allTime: z.number().finite() }),
 });
 export type DashboardData = z.infer<typeof dashboardSchema>;
+export const retiredResourceSchema = z.object({ resource: z.string(), historicalRecords: z.number().int().nonnegative() }).strict();
+export const retiredRecordSchema = z.object({
+  record: z.object({
+    _id: id,
+    resource: z.string(),
+    fields: z.record(z.enum([
+      'status', 'side', 'amount', 'startDate', 'maturityDate', 'createdAt', 'updatedAt', 'timestamp', 'expiresAt', 'escrowCoinsLocked', 'unitsKwh', 'remainingKwh', 'filledKwh', 'fundedEcoCoins',
+      'investorCount', 'investorContributionTotal', 'releasedTrancheTotal', 'unreleasedTrancheTotal',
+    ]), z.union([z.string(), z.number()])),
+    payoutOptions: z.array(z.object({
+      reference: z.string().min(1).max(40),
+      label: z.string().min(1).max(100),
+      maxAmount: z.number().finite().positive(),
+      exactAmount: z.boolean(),
+    }).strict()),
+  }).strict(),
+  snapshotHash: z.string().regex(/^[a-f0-9]{64}$/),
+  disposition: z.object({ settledAt: timestamp, payoutCount: z.number().int().nonnegative(), totalAmount: z.number().finite() }).strict().nullable(),
+}).strict();
+export const retirementPageSchema = z.object({ records: z.array(retiredRecordSchema), next: z.string().nullable() }).strict();
+export type RetiredResource = z.infer<typeof retiredResourceSchema>;
+export type RetiredRecord = z.infer<typeof retiredRecordSchema>;
+export const operatorOverviewSchema = z.object({
+  offers: z.object({ active: z.number().int().nonnegative(), inactive: z.number().int().nonnegative() }),
+  ledger: z.object({
+    status: z.enum(['empty', 'valid', 'invalid', 'unknown']),
+    valid: z.boolean().nullable(),
+    verifiedCount: z.number().int().nonnegative().nullable(),
+    error: z.string().optional(),
+    brokenSequence: z.number().optional(),
+  }).strict(),
+});
+export type OperatorOverview = z.infer<typeof operatorOverviewSchema>;
 export interface ApiResponse<T> {
   success: boolean;
   data?: T;

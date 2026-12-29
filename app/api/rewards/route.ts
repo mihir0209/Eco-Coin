@@ -4,15 +4,17 @@ import { requireUser, requireAdmin } from '@/lib/auth';
 import { ApiError, apiRoute, assertSameOrigin, objectId, parseBody, onlyFields } from '@/lib/http';
 
 export const GET = apiRoute('/api/rewards', async request => {
-  await requireUser(request);
+  const user = await requireUser(request);
   const id = request.nextUrl.searchParams.get('id');
   if (id) {
     const reward = await Reward.findOne({ _id: objectId(id), isActive: true });
     if (!reward || !isRewardCost(reward.costInCoins)) throw new ApiError(404, 'Reward not found');
     return NextResponse.json({ success: true, data: reward });
   }
-  const offers = await Reward.find({ isActive: true }).sort({ costInCoins: 1 });
-  return NextResponse.json({ success: true, data: offers.filter(offer => isRewardCost(offer.costInCoins)) });
+  const includeInactive = request.nextUrl.searchParams.get('includeInactive') === 'true';
+  if (includeInactive && !user.isAdmin) throw new ApiError(403, 'Administrator required');
+  const offers = await Reward.find(includeInactive ? {} : { isActive: true }).sort({ isActive: -1, costInCoins: 1 });
+  return NextResponse.json({ success: true, data: offers.filter(offer => isRewardCost(offer.costInCoins)) }, { headers: { 'Cache-Control': 'no-store' } });
 });
 
 const fields = ['title', 'description', 'costInCoins', 'category', 'isActive', 'imageUrl'];

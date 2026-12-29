@@ -27,6 +27,7 @@ export async function requireAdmin(request: NextRequest): Promise<IUser> {
 }
 export function publicUser(user: IUser) {
   return { _id: String(user._id), name: user.name, email: user.email, avatar: user.avatar,
+    workspace: user.isAdmin ? 'operator' as const : 'account' as const,
     recovery: user.isAdmin ? 'unavailable' : user.recoveryCodeHash ? 'enabled' : 'off',
     totalEcoCoins: user.totalEcoCoins, devicesOwned: user.devicesOwned,
     devicesRecycled: user.devicesRecycled, co2Saved: user.co2Saved,
@@ -36,7 +37,8 @@ export function publicDevice(device: IDevice) {
   return { _id: String(device._id), userId: String(device.userId), name: device.name, type: device.type,
     health: device.health, eolPrediction: device.eolPrediction,
     ecoCoins: isDeviceCredit(device.ecoCoins) ? device.ecoCoins : null, status: device.status,
-    lastCheck: device.lastCheck, batteryHealth: device.batteryHealth, performanceScore: device.performanceScore,
+    lastCheck: device.lastCheck, measurementsReportedAt: device.measurementsReportedAt,
+    batteryHealth: device.batteryHealth, performanceScore: device.performanceScore,
     isRecycled: device.isRecycled, recycledAt: device.recycledAt, createdAt: device.createdAt, updatedAt: device.updatedAt };
 }
 export async function verifyUserPassword(user: IUser, password: string): Promise<boolean> {

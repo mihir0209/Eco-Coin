@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { authApi } from "@/lib/api"
-import { ArrowRight, Coins, Smartphone } from "lucide-react"
+import { ArrowRight, Coins, Recycle, Smartphone } from "lucide-react"
 
 export function AccountForm({ mode }: { mode: "login" | "register" }) {
   const registering = mode === "register"
@@ -42,9 +42,11 @@ export function AccountForm({ mode }: { mode: "login" | "register" }) {
     } else if (recovering) {
       setReset(true)
       setRecovering(false)
-    } else {
-      router.replace("/")
+    } else if (result.data) {
+      router.replace(result.data.workspace === "operator" ? "/operator" : "/account")
       return
+    } else {
+      setError("The account response was incomplete. Please sign in again.")
     }
     setBusy(false)
   }
@@ -52,17 +54,18 @@ export function AccountForm({ mode }: { mode: "login" | "register" }) {
   return (
     <main className="account-page" data-mode={mode}>
       <a className="app-skip-link" href="#account-form">Skip to account form</a>
-      <section className="account-story" aria-label="Eco-Coin return route">
-        <Brand />
+      <section className="account-story" aria-label="Eco-Coin device record">
+        <Link href="/" className="account-story-home" aria-label="Back to Eco-Coin home"><Brand showEdition={false} /></Link>
         <div className="account-story-copy">
-          <p className="account-story-title">Devices have more than <em>one good life.</em></p>
+          <p className="account-story-title">One device.<br /><em>Every entry in its thread.</em></p>
           <ol className="account-route-list">
-            <li><span>01</span><Smartphone aria-hidden="true" /><strong>Register a device</strong></li>
-            <li><span>02</span><ArrowRight aria-hidden="true" /><strong>Report recycling yourself</strong></li>
-            <li><span>03</span><Coins aria-hidden="true" /><strong>Follow points to an offer</strong></li>
+            <li><span>01</span><Smartphone aria-hidden="true" /><strong>Device added by account</strong></li>
+            <li><span>02</span><ArrowRight aria-hidden="true" /><strong>Readings reported by device</strong></li>
+            <li><span>03</span><Recycle aria-hidden="true" /><strong>Recycling reported by owner</strong></li>
+            <li><span>04</span><Coins aria-hidden="true" /><strong>Points and receipts stay here</strong></li>
           </ol>
         </div>
-        <p className="account-story-note">A personal record, not a recycling certificate. Eco-Coin doesn’t collect devices or verify handoffs.</p>
+        <p className="account-story-note">A personal record, not independent physical evidence. Points are nontransferable. Offers are for evaluation and are not fulfilled by Eco-Coin.</p>
       </section>
       <section id="account-form" className="account-form-card" aria-labelledby="account-form-title" tabIndex={-1}>
           <h1 id="account-form-title" className="account-form-title">{recovering ? "Reset password" : registering ? "Create an account" : "Sign in"}</h1>

@@ -60,6 +60,8 @@ The batch and event audits, device changes, points and stored response commit or
 
 The transactional audit head serializes appends. Preserve historical canonicalization, hash formulas and signed empty objects. Integrity checking detects inconsistencies with stored hashes. It cannot detect a database administrator rewriting both data and hashes consistently.
 
+Owner `GET /api/sync` remains scoped to devices owned by the signed-in account. Administrator `GET /api/sync` accepts no query parameters and returns only aggregate global integrity status; it does not return event rows or a device filter. An unavailable integrity check is explicitly `unknown`, never a zero-count or valid result.
+
 See `lib/device_auth.ts`, `lib/audit_ledger.ts`, `app/api/sync/route.ts`, `tests/device-auth.test.ts`, `tests/audit-ledger.test.ts`, `tests/api/sync.test.ts` and the device tests in `tests/adversarial`.
 
 ### Points and redemption
@@ -121,6 +123,8 @@ Status is deliberately distinct from priority. A document or passing test does n
 | F11 | P1 / operators and partners unresolved | Vercel production hosting accepted; database operator, DNS ownership and fulfillment partners unspecified | Owner identifies operators, remaining providers and any required communications service |
 | F12 | P1 / physical-phone acceptance open | Local Chromium covers response loss, reload, account switching and password reset. The deployed HTTPS HTTP exercise preserved the original receipt across retries and account recovery. | Complete per-revision deployed acceptance and exercise real phone cameras; HTTP and simulated-camera checks are not physical-phone evidence |
 | F13 | P1 / operator reconciliation required | New fractional buy refunds stop before any write. Existing journals stay retrievable. | Finance/operator reviews affected orders and agrees on treatment of fractions with beneficiaries |
+
+The proposed defaults and accountable decision owners for F01–F09 and related launch prerequisites are in [Public launch decisions](PUBLIC-LAUNCH-DECISIONS.md). They remain proposals until the responsible owners approve them.
 
 ## Implementation readiness
 
