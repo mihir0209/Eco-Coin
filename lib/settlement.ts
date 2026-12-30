@@ -8,6 +8,7 @@ import User from '@/models/User';
 import Reward, { isRewardCost } from '@/models/Reward';
 import Transaction, { ITransaction } from '@/models/Transaction';
 import Notification from '@/models/Notification';
+import { evaluationSettlementsEnabled, ownerAccountQuery } from '@/lib/access-policy';
 
 interface RedemptionResult {
   transactionId: string; reward: unknown; coinsDeducted: number; newBalance: number;
@@ -17,6 +18,7 @@ interface RedemptionResult {
 export async function registerDevice(code: string, userId: string): Promise<{
   device: IDevice; coinsAwarded: number; newBalance: number;
 }> {
+  if (!evaluationSettlementsEnabled()) throw new ApiError(403, 'Value-bearing device flows are unavailable until their partner-evidence gate is implemented');
   objectId(userId);
   if (typeof code !== 'string' || !/^[A-Z0-9]{8}-[0-9]{4}$/i.test(code)) throw new ApiError(400, 'Invalid device code format');
   await connectDB();
@@ -32,10 +34,10 @@ export async function registerDevice(code: string, userId: string): Promise<{
     }
     const coinsAwarded = claim.ecoCoinsValue;
     if (!isDeviceCodeCredit(coinsAwarded)) throw new ApiError(400, 'Invalid device code credit');
-    const user = await User.findByIdAndUpdate(userId, {
+    const user = await User.findOneAndUpdate({ _id: userId, ...ownerAccountQuery() }, {
       $inc: { totalEcoCoins: coinsAwarded, devicesOwned: 1 },
     }, { returnDocument: 'after', session });
-    if (!user) throw new ApiError(404, 'User not found');
+    if (!user) throw new ApiError(403, 'Account is not eligible for value-bearing activity');
     const [device] = await Device.create([{
       userId, name: `${claim.brand} ${claim.deviceModel}`, type: claim.deviceType,
       health: 100, eolPrediction: '36+ months', ecoCoins: coinsAwarded,
@@ -53,6 +55,7 @@ export async function registerDevice(code: string, userId: string): Promise<{
 export async function recycleDevice(deviceId: string, userId: string, session: ClientSession): Promise<{
   device: IDevice; coinsAwarded: number; newBalance: number; co2Saved: number;
 }> {
+  if (!evaluationSettlementsEnabled()) throw new ApiError(403, 'Value-bearing device flows are unavailable until their partner-evidence gate is implemented');
   objectId(deviceId);
   objectId(userId);
   if (!session.inTransaction()) throw new Error('Recycling requires an active MongoDB transaction');
@@ -66,10 +69,13 @@ export async function recycleDevice(deviceId: string, userId: string, session: C
   const coinsAwarded = device.ecoCoins;
   if (!isDeviceCredit(coinsAwarded)) throw new ApiError(400, 'Invalid device recycling credit');
   const co2Saved = 0.5;
-  const user = await User.findByIdAndUpdate(userId, {
+  const user = await User.findOneAndUpdate({ _id: userId, ...ownerAccountQuery() }, {
     $inc: { totalEcoCoins: coinsAwarded, devicesRecycled: 1, co2Saved },
   }, { returnDocument: 'after', session });
-  if (!user) throw new ApiError(404, 'User not found');
+  if (!user) {
+    const exists = await User.exists({ _id: userId }).session(session);
+    throw new ApiError(exists ? 403 : 404, exists ? 'Account is not eligible for value-bearing activity' : 'Account not found');
+  }
   await Transaction.create([{
     userId, type: 'recycle', amount: coinsAwarded, description: `Recycled ${device.name}`, deviceId,
   }], { session });
@@ -90,6 +96,7 @@ function priorRedemption(transaction: Pick<ITransaction, 'rewardId' | 'status' |
 }
 
 export async function redeemReward(rewardId: string, userId: string, idempotencyKey: string, expectedCost?: unknown): Promise<RedemptionResult> {
+  if (!evaluationSettlementsEnabled()) throw new ApiError(403, 'Offer redemption is unavailable until funded fulfillment is implemented');
   rewardId = objectId(rewardId).toLowerCase();
   userId = objectId(userId).toLowerCase();
   if (typeof idempotencyKey !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(idempotencyKey)) {
@@ -113,11 +120,11 @@ export async function redeemReward(rewardId: string, userId: string, idempotency
       if (!isRewardCost(cost)) throw new ApiError(400, 'Invalid reward cost');
       if (expectedCost !== undefined && expectedCost !== cost) throw new ApiError(412, 'The price changed. No points were deducted. Review the new price before redeeming.');
       const user = await User.findOneAndUpdate(
-        { _id: userId, totalEcoCoins: { $gte: cost } }, { $inc: { totalEcoCoins: -cost } }, { returnDocument: 'after', session }
+        { _id: userId, ...ownerAccountQuery(), totalEcoCoins: { $gte: cost } }, { $inc: { totalEcoCoins: -cost } }, { returnDocument: 'after', session }
       );
       if (!user) {
-        const exists = await User.exists({ _id: userId }).session(session);
-        throw new ApiError(exists ? 400 : 404, exists ? 'Insufficient Eco-Coins' : 'User not found');
+        const exists = await User.exists({ _id: userId, ...ownerAccountQuery() }).session(session);
+        throw new ApiError(exists ? 400 : 403, exists ? 'Insufficient Eco-Coins' : 'Account is not eligible for value-bearing activity');
       }
       const settledAt = new Date();
       const transactionId = new mongoose.Types.ObjectId();

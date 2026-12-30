@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { requireAdmin, confirmPassword } from '@/lib/auth';
+import { requireRole, confirmPassword } from '@/lib/auth';
 import { ApiError, apiRoute, assertSameOrigin, parseBody } from '@/lib/http';
 import { RETIRED_RESOURCES, dispositionSchema, disposeRetiredRecord, listRetiredRecords, resolveRetiredPayouts } from '@/lib/retirement';
 
 export const GET = apiRoute('/api/admin/retirement', async request => {
-  await requireAdmin(request);
+  await requireRole(request, 'retirement_operator');
   const resource = request.nextUrl.searchParams.get('resource');
   if ([...request.nextUrl.searchParams.keys()].some(key => key !== 'resource' && key !== 'after')) throw new ApiError(400, 'Unsupported historical-record filter');
   if (resource && !(RETIRED_RESOURCES as readonly string[]).includes(resource)) throw new ApiError(400, 'Unknown retired resource');
@@ -20,7 +20,7 @@ const requestSchema = dispositionSchema.omit({ payouts: true }).extend({
 }).strict();
 export const POST = apiRoute('/api/admin/retirement', async request => {
   assertSameOrigin(request);
-  const administrator = await requireAdmin(request);
+  const administrator = await requireRole(request, 'retirement_operator');
   const parsed = requestSchema.safeParse(await parseBody(request, 96 * 1024));
   if (!parsed.success) throw new ApiError(400, 'Invalid disposition request');
   const { password, payouts: requestedPayouts, ...input } = parsed.data;

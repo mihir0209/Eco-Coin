@@ -1,5 +1,6 @@
-import { Schema, model, models, Document, type Model } from 'mongoose';
+import { Schema, model, models, Document, type Model, type Types } from 'mongoose';
 import { hashPassword } from '@/lib/password';
+import { ACCOUNT_ACCESS_STATES, OPERATOR_ROLES, type AccountAccessState, type OperatorRole } from '@/lib/access-policy';
 
 export interface IUser extends Document {
   name: string;
@@ -8,6 +9,14 @@ export interface IUser extends Document {
   passwordHash?: string;
   recoveryCodeHash?: string;
   sessionVersion: number;
+  roles: OperatorRole[];
+  roleGrantSource?: 'reviewed' | 'legacy_private_evaluation';
+  roleMigrationVersion?: number;
+  roleReviewVersion?: number;
+  accessState?: AccountAccessState;
+  invitationId?: Types.ObjectId | null;
+  emailVerifiedAt?: Date | null;
+  privacyPolicyVersionAccepted?: string | null;
   isAdmin: boolean;
   avatar?: string;
   totalEcoCoins: number;
@@ -43,6 +52,23 @@ const UserSchema = new Schema<IUser>(
     },
     recoveryCodeHash: { type: String, select: false },
     sessionVersion: { type: Number, default: 0 },
+    roles: {
+      type: [String],
+      enum: OPERATOR_ROLES,
+      default: [],
+    },
+    roleGrantSource: { type: String, enum: ['reviewed', 'legacy_private_evaluation'], default: undefined },
+    roleMigrationVersion: { type: Number, default: 0, min: 0 },
+    roleReviewVersion: { type: Number, default: 0, min: 0 },
+    accessState: {
+      type: String,
+      enum: ACCOUNT_ACCESS_STATES,
+      default: 'registered_unverified',
+      index: true,
+    },
+    invitationId: { type: Schema.Types.ObjectId, ref: 'Invitation', required() { return this.accessState === 'invited'; } },
+    emailVerifiedAt: { type: Date, default: null },
+    privacyPolicyVersionAccepted: { type: String, default: null, maxlength: 80 },
     isAdmin: {
       type: Boolean,
       default: false,
@@ -86,7 +112,7 @@ UserSchema.pre('validate', async function () {
     this.passwordHash = await hashPassword(this.password);
     this.password = undefined;
   }
-  if (this.isNew && !this.passwordHash) this.invalidate('passwordHash', 'Password is required');
+  if (this.isNew && !this.passwordHash && this.accessState !== 'invited') this.invalidate('passwordHash', 'Password is required');
 });
 
 const User = (models.User as Model<IUser> | undefined) || model<IUser>('User', UserSchema);

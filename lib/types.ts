@@ -4,14 +4,21 @@ const id = z.string().regex(/^[a-f0-9]{24}$/i);
 const timestamp = z.string().datetime({ offset: true });
 // Older rows have event dates but may predate Mongoose's bookkeeping fields.
 const timestamps = { createdAt: timestamp.optional(), updatedAt: timestamp.optional() };
-export const userSchema = z.object({
+export const sessionUserSchema = z.object({
   _id: id, name: z.string(), email: z.string(), avatar: z.string().optional(),
   workspace: z.enum(['account', 'operator']),
+  roles: z.array(z.enum(['catalog_operator', 'retirement_operator', 'ledger_auditor', 'access_administrator'])),
+  accessState: z.enum(['invited', 'registered_unverified', 'verified', 'suspended', 'deletion_pending', 'deleted']),
+  emailVerifiedAt: timestamp.nullable().optional(), canUseValueFlows: z.boolean(),
   recovery: z.enum(['off', 'enabled', 'unavailable']),
-  totalEcoCoins: z.number().finite(), devicesOwned: z.number().int().nonnegative(),
-  devicesRecycled: z.number().int().nonnegative(), co2Saved: z.number().finite(), ...timestamps,
+  totalEcoCoins: z.number().finite().optional(), devicesOwned: z.number().int().nonnegative().optional(),
+  devicesRecycled: z.number().int().nonnegative().optional(), co2Saved: z.number().finite().optional(), ...timestamps,
 });
-export type User = z.infer<typeof userSchema>;
+export const userSchema = sessionUserSchema.extend({
+  totalEcoCoins: z.number().finite(), devicesOwned: z.number().int().nonnegative(),
+  devicesRecycled: z.number().int().nonnegative(), co2Saved: z.number().finite(),
+});
+export type User = z.infer<typeof sessionUserSchema>;
 export const deviceSchema = z.object({
   _id: id, userId: id, name: z.string(),
   type: z.enum(['smartphone', 'laptop', 'monitor', 'tablet', 'smartwatch', 'desktop', 'other']),
@@ -72,14 +79,15 @@ export const retirementPageSchema = z.object({ records: z.array(retiredRecordSch
 export type RetiredResource = z.infer<typeof retiredResourceSchema>;
 export type RetiredRecord = z.infer<typeof retiredRecordSchema>;
 export const operatorOverviewSchema = z.object({
-  offers: z.object({ active: z.number().int().nonnegative(), inactive: z.number().int().nonnegative() }),
+  roles: z.array(z.enum(['catalog_operator', 'retirement_operator', 'ledger_auditor', 'access_administrator'])),
+  offers: z.object({ active: z.number().int().nonnegative(), inactive: z.number().int().nonnegative() }).optional(),
   ledger: z.object({
     status: z.enum(['empty', 'valid', 'invalid', 'unknown']),
     valid: z.boolean().nullable(),
     verifiedCount: z.number().int().nonnegative().nullable(),
     error: z.string().optional(),
     brokenSequence: z.number().optional(),
-  }).strict(),
+  }).strict().optional(),
 });
 export type OperatorOverview = z.infer<typeof operatorOverviewSchema>;
 export interface ApiResponse<T> {

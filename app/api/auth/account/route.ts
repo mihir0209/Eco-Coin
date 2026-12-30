@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
-import { assertExpectedOwner, clearSessionCookie, confirmPassword, requireUser } from '@/lib/auth';
+import { assertExpectedOwner, clearSessionCookie, confirmPassword, requireOwner } from '@/lib/auth';
 import { signOutEverywhere, updateRecoveryCode } from '@/lib/account';
 import { ApiError, apiRoute, assertSameOrigin, onlyFields, parseBody } from '@/lib/http';
 
 export const POST = apiRoute('/api/auth/account', async request => {
   assertSameOrigin(request);
-  const user = await requireUser(request);
+  const user = await requireOwner(request);
   const body = await parseBody(request);
   onlyFields(body, ['action', 'expectedOwnerId', 'password']);
   assertExpectedOwner(user, body.expectedOwnerId);

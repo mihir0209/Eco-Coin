@@ -28,7 +28,7 @@ function formatTime(value: string) {
   return Number.isNaN(date.getTime()) ? "Time unavailable" : date.toLocaleString()
 }
 
-function integrityLabel(status: OperatorOverview["ledger"]["status"]) {
+function integrityLabel(status: NonNullable<OperatorOverview["ledger"]>["status"]) {
   if (status === "empty") return "No signed entries"
   if (status === "valid") return "Verified"
   if (status === "unknown") return "Status unavailable"
@@ -43,7 +43,7 @@ export default function OperatorPortal() {
   const [offers, setOffers] = useState<Reward[]>([])
   const [records, setRecords] = useState<RetiredRecord[]>([])
   const [resource, setResource] = useState("")
-  const [ledger, setLedger] = useState<{ ledgerIntegrity: OperatorOverview["ledger"] } | null>(null)
+  const [ledger, setLedger] = useState<{ ledgerIntegrity: NonNullable<OperatorOverview["ledger"]> } | null>(null)
   const [selectedOffer, setSelectedOffer] = useState<Reward | null>(null)
   const [offerDraft, setOfferDraft] = useState<OfferDraft>(emptyOffer)
   const [selectedRecordId, setSelectedRecordId] = useState("")
@@ -233,7 +233,14 @@ export default function OperatorPortal() {
     }
   }
 
-  const section = sections.find(item => item.id === workspace)!
+  const availableSections = sections.filter(item => {
+    if (!overview) return item.id === 'overview'
+    if (item.id === 'offers') return overview.roles.includes('catalog_operator')
+    if (item.id === 'retired') return overview.roles.includes('retirement_operator')
+    if (item.id === 'ledger') return overview.roles.includes('ledger_auditor')
+    return true
+  })
+  const section = availableSections.find(item => item.id === workspace) ?? availableSections[0] ?? sections[0]
   const SectionIcon = section.icon
 
   return (
@@ -243,7 +250,7 @@ export default function OperatorPortal() {
         <Link href="/" className="operator-brand-link"><Brand showEdition={false} /></Link>
         <div className="operator-role"><span className="operator-role-mark"><ShieldCheck aria-hidden /></span><div><strong>Operator access</strong><small>Administrative workspace</small></div></div>
         <nav className="operator-nav" aria-label="Operator tools">
-          {sections.map(item => {
+          {availableSections.map(item => {
             const Icon = item.icon
             return <button type="button" key={item.id} aria-current={workspace === item.id ? "page" : undefined} onClick={() => { setWorkspace(item.id); setMessage(""); setError("") }}><Icon aria-hidden /><span><strong>{item.title}</strong><small>{item.note}</small></span><ChevronRight aria-hidden className="operator-nav-arrow" /></button>
           })}
@@ -261,8 +268,8 @@ export default function OperatorPortal() {
 
           {workspace === "overview" && <section className="operator-overview" aria-label="Offer counts and ledger integrity">
             {!overview ? <p className="operator-empty" role="status">{error ? "Operator summary unavailable." : "Checking administrator permissions and ledger status…"}</p> : <>
-              <div className="operator-ledger-banner" data-valid={overview.ledger.valid}><div className="operator-ledger-banner-icon">{overview.ledger.valid ? <ShieldCheck aria-hidden /> : <CircleAlert aria-hidden />}</div><div><span>Signed event ledger / integrity check</span><h2>{integrityLabel(overview.ledger.status)}</h2><p>{overview.ledger.error || `${overview.ledger.verifiedCount?.toLocaleString() ?? "Count unavailable"} stored entries recomputed against prior hashes.`}</p></div><button type="button" onClick={() => setWorkspace("ledger")}>Review integrity <ArrowUpRight aria-hidden /></button></div>
-              <dl className="operator-counts"><div><dt>Active evaluation listings<small>Available to owners</small></dt><dd>{overview.offers.active.toLocaleString()}</dd></div><div><dt>Inactive evaluation listings<small>Hidden from owners</small></dt><dd>{overview.offers.inactive.toLocaleString()}</dd></div><div><dt>Verified ledger entries<small>Stored integrity check</small></dt><dd>{overview.ledger.verifiedCount?.toLocaleString() ?? "—"}</dd></div></dl>
+              {overview.ledger ? <div className="operator-ledger-banner" data-valid={overview.ledger.valid}><div className="operator-ledger-banner-icon">{overview.ledger.valid ? <ShieldCheck aria-hidden /> : <CircleAlert aria-hidden />}</div><div><span>Signed event ledger / integrity check</span><h2>{integrityLabel(overview.ledger.status)}</h2><p>{overview.ledger.error || `${overview.ledger.verifiedCount?.toLocaleString() ?? "Count unavailable"} stored entries recomputed against prior hashes.`}</p></div>{overview.roles.includes('ledger_auditor') && <button type="button" onClick={() => setWorkspace("ledger")}>Review integrity <ArrowUpRight aria-hidden /></button>}</div> : null}
+              <dl className="operator-counts">{overview.offers && <><div><dt>Active evaluation listings<small>Available to owners</small></dt><dd>{overview.offers.active.toLocaleString()}</dd></div><div><dt>Inactive evaluation listings<small>Hidden from owners</small></dt><dd>{overview.offers.inactive.toLocaleString()}</dd></div></>}{overview.ledger && <div><dt>Verified ledger entries<small>Stored integrity check</small></dt><dd>{overview.ledger.verifiedCount?.toLocaleString() ?? "—"}</dd></div>}</dl>
               <div className="operator-overview-note"><KeyRound aria-hidden /><p><strong>Record boundary.</strong> A valid hash chain does not prove device identity, reported readings, or a physical recycling outcome.</p></div>
             </>}
           </section>}

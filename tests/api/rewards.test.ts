@@ -7,16 +7,23 @@ import Reward from '@/models/Reward';
 import Transaction from '@/models/Transaction';
 import { request, sessionCookie, dummyPassword } from './helpers';
 describe('Catalog administration and owner redemption', () => {
-  let cookie: string, adminCookie: string, id: string, rewardId: string;
+  let cookie: string, adminCookie: string, id: string, rewardId: string, retirementCookie: string, auditorCookie: string;
   const reward = { title: 'Dummy trees', description: 'Dummy reward only', costInCoins: 75, category: 'environmental' as const };
   beforeAll(async () => {
     await connectDB();
     const user = await User.create({ name: 'Reward dummy', email: 'reward@example.test', password: dummyPassword, totalEcoCoins: 200 });
     const admin = await User.create({ name: 'Trusted dummy admin', email: 'reward-admin@example.test', password: dummyPassword, isAdmin: true });
+    const retirement = await User.create({ name: 'Retirement only', email: 'reward-retirement@example.test', password: dummyPassword, roles: ['retirement_operator'], roleGrantSource: 'reviewed' });
+    const auditor = await User.create({ name: 'Ledger only', email: 'reward-auditor@example.test', password: dummyPassword, roles: ['ledger_auditor'], roleGrantSource: 'reviewed' });
     id = String(user._id); cookie = await sessionCookie(id); adminCookie = await sessionCookie(String(admin._id));
+    retirementCookie = await sessionCookie(String(retirement._id)); auditorCookie = await sessionCookie(String(auditor._id));
   });
   afterAll(async () => { await disconnectDB(); });
   it('gates catalog changes on trusted administrator role and Origin', async () => {
+    expect((await POST(request('/api/rewards', retirementCookie, 'POST', reward))).status).toBe(403);
+    expect((await PUT(request('/api/rewards', retirementCookie, 'PUT', { id: '000000000000000000000001', costInCoins: 3 }))).status).toBe(403);
+    expect((await DELETE(request('/api/rewards?id=000000000000000000000001', retirementCookie, 'DELETE'))).status).toBe(403);
+    expect((await POST(request('/api/rewards', auditorCookie, 'POST', reward))).status).toBe(403);
     expect((await POST(request('/api/rewards', cookie, 'POST', reward))).status).toBe(403);
     expect((await POST(request('/api/rewards', adminCookie, 'POST', reward, null))).status).toBe(403);
     const response = await POST(request('/api/rewards', adminCookie, 'POST', reward));
