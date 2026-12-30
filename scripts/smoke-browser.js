@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
-const { existsSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const http = require('node:http');
 const https = require('node:https');
 const { tmpdir } = require('node:os');
@@ -93,28 +93,77 @@ const field = (page, name) => page.getByLabel(name, { exact: true });
 const heading = (page, name) => page.getByRole('heading', { name, exact: true }).waitFor();
 const settings = page => button(page, 'Account settings').click();
 const screenshots = process.argv.includes('--screenshots') ? mkdtempSync(join(tmpdir(), 'ecocoin-screens-')) : null;
+const reviewScreenshots = process.argv.includes('--review-screenshots') ? join(__dirname, '..', '.impeccable', 'review') : null;
+if (reviewScreenshots) mkdirSync(reviewScreenshots, { recursive: true });
 
 async function layouts(page, view) {
-  for (const width of [320, 375, 768, 1440]) {
+  for (const width of [320, 375, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: width < 400 ? 740 : 900 });
     await page.evaluate(() => document.fonts.ready);
-    const fits = await page.evaluate(() => {
+    const layout = await page.evaluate(() => {
       const root = document.documentElement;
       const panels = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="tabpanel"], details[open]');
-      return root.scrollWidth <= innerWidth && [...panels].every(panel => panel.scrollWidth <= panel.clientWidth + 1);
+      const overflow = [...panels].find(panel => panel.scrollWidth > panel.clientWidth + 1);
+      return {
+        fits: root.scrollWidth <= innerWidth && !overflow,
+        document: root.scrollWidth,
+        viewport: innerWidth,
+        panel: overflow && {
+          role: overflow.getAttribute('role') || 'details',
+          width: overflow.scrollWidth,
+          client: overflow.clientWidth,
+        },
+      };
     });
-    assert(fits, `${view} overflows at ${width}px`);
+    const panelOverflow = layout.panel ? `, ${layout.panel.role} ${layout.panel.width}px inside ${layout.panel.client}px` : '';
+    assert(layout.fits, `${view} overflows at ${width}px (document ${layout.document}px, viewport ${layout.viewport}px${panelOverflow})`);
     if (view === 'device') {
-      const aligned = await page.locator('header').evaluate(header => {
-        const center = node => { const box = node.getBoundingClientRect(); return box.top + box.height / 2; };
-        const brand = center(header.querySelector('svg'));
-        return [...header.querySelectorAll('button[aria-label]')].every(node => Math.abs(center(node) - brand) < 2);
+      const headerLayout = await page.locator('.owner-header').evaluate(header => {
+        const centerY = box => box.top + box.height / 2;
+        const brand = header.querySelector('.brand-lockup').getBoundingClientRect();
+        const balanceUnit = header.querySelector('.owner-balance-unit').getBoundingClientRect();
+        const controls = [...header.querySelectorAll('.owner-header-actions button')].map(button => button.getBoundingClientRect());
+        return {
+          usableTargets: controls.length === 3 && controls.every((box, index) =>
+            box.width >= 44 && box.height >= 44 && Math.abs(centerY(box) - centerY(controls[0])) < 2 &&
+            (index === 0 || box.left - controls[index - 1].right >= 0)),
+          visibleUnit: balanceUnit.width > 0 && balanceUnit.right <= controls[0].right,
+          compactRow: brand.right <= controls[0].left && Math.abs(centerY(brand) - centerY(controls[0])) < 2,
+          wideRowAligned: brand.right < controls[0].left && Math.abs(centerY(brand) - centerY(controls[0])) < 2,
+          accountLabel: header.querySelector('.account-menu-trigger > span.truncate')?.getBoundingClientRect().width ?? 0,
+          accountAvatar: header.querySelector('.account-menu-trigger [data-slot="avatar"]')?.getBoundingClientRect().width ?? 0,
+        };
       });
-      assert(aligned, `Header controls wrapped at ${width}px`);
+      assert(headerLayout.usableTargets, `Header actions wrapped, crowded, or fell below 44px at ${width}px`);
+      assert(headerLayout.visibleUnit, `Points unit is hidden or overflows its control at ${width}px`);
+      assert(width <= 390 ? headerLayout.compactRow : headerLayout.wideRowAligned,
+        `Header brand and action rows are misaligned at ${width}px`);
+      if (width <= 390) assert.equal(headerLayout.accountLabel, 0, `Account label occupies compact header space at ${width}px`);
+      assert(headerLayout.accountAvatar >= 24, `Account control is missing at ${width}px`);
+      const recycleHeight = await page.getByRole('button', { name: 'Record recycling' }).evaluate(button => button.getBoundingClientRect().height);
+      assert(recycleHeight >= 44, `Record recycling target is ${recycleHeight}px at ${width}px`);
     }
-    if (screenshots) await page.screenshot({ path: join(screenshots, `${view}-${width}.png`), animations: 'disabled',
-      fullPage: !await page.locator('[role=dialog], [role=alertdialog]').count(), maskColor: '#d2dfd7',
-      mask: [page.locator('details[open] dd.font-mono, code, input[type=password], input[name=code]')] });
+    const reviewFilename = ({
+      device: { 320: 'user-320.png', 375: 'mobile.png', 1440: 'desktop.png' },
+      register: { 1440: 'registration-desktop.png' },
+      login: { 375: 'login-mobile.png' },
+      account: { 1440: 'account-settings-dialog.png' },
+      landing: { 375: 'landing-mobile.png', 1440: 'landing-desktop.png' },
+      owner: { 375: 'owner-mobile.png', 1440: 'owner-desktop.png' },
+      history: { 1440: 'history-desktop.png' },
+      rewards: { 1440: 'offers-desktop.png' },
+    }[view] || {})[width];
+    if (screenshots || reviewScreenshots && reviewFilename) {
+      const screenshot = screenshots ? join(screenshots, `${view}-${width}.png`) : join(reviewScreenshots, reviewFilename);
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
+      await page.screenshot({ path: screenshot, animations: 'disabled',
+        fullPage: !await page.locator('[role=dialog], [role=alertdialog]').count(), maskColor: '#d2dfd7',
+        style: '.app-skip-link { visibility: hidden !important; }',
+        mask: [page.locator('details[open] dd.font-mono, code, input[type=password], input[name=code]'), page.locator('.account-dialog [data-slot="dialog-description"]')] });
+      if (screenshots && reviewScreenshots && reviewFilename) copyFileSync(screenshot, join(reviewScreenshots, reviewFilename));
+    }
   }
   await page.setViewportSize({ width: 375, height: 740 });
 }
@@ -126,7 +175,8 @@ async function enterAccount(page, origin, email, password, name) {
   await field(page, 'Password').fill(password);
   if (name) await field(page, 'Confirm password').fill(password);
   await button(page, name ? 'Create account' : 'Sign in').click();
-  await heading(page, 'My devices');
+  await heading(page, 'Your record, thread by thread.');
+  await tab(page, 'Devices').waitFor();
 }
 
 async function confirm(page, action, password) {
@@ -170,6 +220,12 @@ async function run({ start, db, code, rewardId, signal }) {
       tab.setDefaultTimeout(10000);
       tab.on('pageerror', error => errors.push(error.name));
     }
+    step = 'checking the anonymous public landing route';
+    await page.goto(origin);
+    await page.locator('#landing-title').waitFor();
+    assert.equal(await page.getByRole('link', { name: 'Create your record' }).count(), 2);
+    assert.equal(await page.getByText(/You enter it\. Eco-Coin doesn’t collect or verify a handoff/).count(), 1);
+    await layouts(page, 'landing');
     step = 'checking the shared registration budget';
     await sharedLimit(second.request, origin);
     await second.clearCookies();
@@ -207,6 +263,11 @@ async function run({ start, db, code, rewardId, signal }) {
     step = 'saving a recovery code';
     await settings(page);
     await heading(page, 'Account settings');
+    if (reviewScreenshots) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.screenshot({ path: join(reviewScreenshots, 'account-settings-dialog.png'), animations: 'disabled', mask: [page.locator('.account-dialog [data-slot="dialog-description"]')] });
+      await page.setViewportSize({ width: 375, height: 740 });
+    }
     await layouts(page, 'account');
     await confirm(page, 'Create recovery code', password);
     await heading(page, 'Save your recovery code');
@@ -220,6 +281,12 @@ async function run({ start, db, code, rewardId, signal }) {
 
     step = 'scanning a simulated QR and closing the camera';
     await button(page, 'Add device').click();
+    if (reviewScreenshots) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.screenshot({ path: join(reviewScreenshots, 'add-device-dialog.png'), animations: 'disabled' });
+      await page.setViewportSize({ width: 375, height: 740 });
+      await page.screenshot({ path: join(reviewScreenshots, 'add-device-mobile.png'), animations: 'disabled' });
+    }
     const scripts = () => page.evaluate(() => performance.getEntriesByType('resource')
       .filter(entry => new URL(entry.name).pathname.endsWith('.js')).map(entry => entry.name));
     const beforeScan = new Set(await scripts());
@@ -260,7 +327,7 @@ async function run({ start, db, code, rewardId, signal }) {
     assert.equal(await page.getByRole('list', { name: 'Points history' }).getByRole('listitem').count(), 2);
 
     step = 'checking a saved request from an older browser version';
-    await tab(page, 'Rewards').click();
+    await tab(page, 'Offers').click();
     assert(await recyclingNotice.isHidden());
     assert.equal(await page.locator('main dd').last().innerText(), '200');
     await layouts(page, 'rewards');
@@ -268,7 +335,7 @@ async function run({ start, db, code, rewardId, signal }) {
     const saveIntent = intent => page.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [storageKey, intent]);
     await saveIntent({ rewardId: String(rewardId), key: randomUUID() });
     await page.reload();
-    await tab(page, 'Rewards').click();
+    await tab(page, 'Offers').click();
     await button(page, 'Check for receipt').click();
     await page.getByText(/No receipt was found/).waitFor();
     assert.equal(await pending(), null);
@@ -308,9 +375,9 @@ async function run({ start, db, code, rewardId, signal }) {
     const sameOwnerTab = await first.newPage();
     sameOwnerTab.setDefaultTimeout(10000);
     sameOwnerTab.on('pageerror', error => errors.push(error.name));
-    await sameOwnerTab.goto(origin);
-    await heading(sameOwnerTab, 'My devices');
-    await tab(sameOwnerTab, 'Rewards').click();
+    await sameOwnerTab.goto(`${origin}/account`);
+    await heading(sameOwnerTab, 'Your record, thread by thread.');
+    await tab(sameOwnerTab, 'Offers').click();
     const sameOffer = cost => button(sameOwnerTab, `Redeem Evaluation receipt only for ${cost} Eco-Coins`);
     await sameOffer(50).waitFor();
 
@@ -336,7 +403,7 @@ async function run({ start, db, code, rewardId, signal }) {
     await reprice(250);
     await saveIntent({ rewardId: String(rewardId), expectedCost: 250, key: randomUUID() });
     await Promise.all([page.reload(), sameOwnerTab.reload()]);
-    await Promise.all([tab(page, 'Rewards').click(), tab(sameOwnerTab, 'Rewards').click()]);
+    await Promise.all([tab(page, 'Offers').click(), tab(sameOwnerTab, 'Offers').click()]);
     await Promise.all([button(page, 'Retry pending redemption').waitFor(), button(sameOwnerTab, 'Retry pending redemption').waitFor()]);
     let retryRequests = 0, releaseRejectedResponse, rejectedResponseReady, rejectedRouteDoneResolve;
     const rejectedResponseGate = new Promise(resolve => { releaseRejectedResponse = resolve; });
@@ -377,7 +444,7 @@ async function run({ start, db, code, rewardId, signal }) {
     assert.equal((await db.collection('users').findOne({ email })).totalEcoCoins, 200);
     await reprice(50);
     await Promise.all([page.reload(), sameOwnerTab.reload()]);
-    await Promise.all([tab(page, 'Rewards').click(), tab(sameOwnerTab, 'Rewards').click()]);
+    await Promise.all([tab(page, 'Offers').click(), tab(sameOwnerTab, 'Offers').click()]);
     await sameOffer(50).waitFor();
 
     step = 'serializing same-owner redemption clicks across tabs';
@@ -428,7 +495,7 @@ async function run({ start, db, code, rewardId, signal }) {
     await sameOwnerTab.close();
     step = 'interrupting and recovering the one serialized redemption';
     await page.reload();
-    await tab(page, 'Rewards').click();
+    await tab(page, 'Offers').click();
     await button(page, 'Retry pending redemption').waitFor();
     await layouts(page, 'pending');
 
@@ -436,7 +503,7 @@ async function run({ start, db, code, rewardId, signal }) {
     const switcher = await first.newPage();
     const otherEmail = `${randomUUID()}@example.test`;
     await enterAccount(switcher, origin, otherEmail, randomUUID(), 'Other owner');
-    await tab(switcher, 'Rewards').click();
+    await tab(switcher, 'Offers').click();
     assert.equal(await button(switcher, 'Retry pending redemption').count(), 0);
     const [mismatch] = await Promise.all([page.waitForResponse('**/api/rewards/redeem'), button(page, 'Retry pending redemption').click()]);
     assert.equal(mismatch.status(), 409);
@@ -470,8 +537,10 @@ async function run({ start, db, code, rewardId, signal }) {
     await settings(page);
     await button(page, 'Create recovery code').waitFor();
     await button(page, 'Close').click();
+    await tab(page, 'Devices').click();
+    await layouts(page, 'owner');
     step = 'confirming the original receipt after recovery';
-    await tab(page, 'Rewards').click();
+    await tab(page, 'Offers').click();
     const [retry] = await Promise.all([page.waitForResponse('**/api/rewards/redeem'), button(page, 'Retry pending redemption').click()]);
     assert.deepEqual((await retry.json()).data, { ...settled, idempotent: true });
     await heading(page, 'Points and receipts');
@@ -480,6 +549,8 @@ async function run({ start, db, code, rewardId, signal }) {
     assert.equal(await pending(), null);
     assert.equal(await db.collection('transactions').countDocuments({ userId: owner._id }), 3);
     assert.equal((await db.collection('users').findOne({ email })).totalEcoCoins, 150);
+    await tab(page, 'History').click();
+    await layouts(page, 'history');
 
     step = 'loading a receipt beyond the first two pages of history';
     const now = new Date();
@@ -500,7 +571,26 @@ async function run({ start, db, code, rewardId, signal }) {
     await page.getByText('View receipt').click();
     assert.equal(await page.locator('details[open] dd').first().innerText(), settled.transactionId);
     assert.equal(await page.locator('details[open] dd').last().innerText(), settled.receiptHash);
-    await layouts(page, 'history');
+    await layouts(page, 'history-pagination');
+    step = 'checking the scoped operator workspaces';
+    await db.collection('users').updateOne({ _id: owner._id }, { $set: { isAdmin: true } });
+    await page.goto(`${origin}/operator`);
+    await heading(page, 'Operations');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.screenshot({ path: join(reviewScreenshots || join(__dirname, '..', '.impeccable', 'review'), 'operator-desktop.png'), animations: 'disabled', fullPage: true });
+    await page.locator('.operator-nav button').nth(1).click();
+    await heading(page, 'Evaluation listings');
+    await page.locator('.operator-nav button').nth(2).click();
+    await heading(page, 'Retired records');
+    await page.getByLabel('Allowlisted historical collection').waitFor();
+    await page.locator('.operator-nav button').nth(3).click();
+    await heading(page, 'Signed ledger integrity');
+    await page.setViewportSize({ width: 390, height: 740 });
+    await page.screenshot({ path: join(reviewScreenshots || join(__dirname, '..', '.impeccable', 'review'), 'operator-mobile.png'), animations: 'disabled', fullPage: true });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await db.collection('users').updateOne({ _id: owner._id }, { $unset: { isAdmin: 1 } });
+    await page.goto(`${origin}/account`);
+    await heading(page, 'Your record, thread by thread.');
     step = 'signing out all browsers';
     await enterAccount(other, origin, email, replacement);
     await settings(page);
@@ -510,16 +600,21 @@ async function run({ start, db, code, rewardId, signal }) {
     await heading(other, 'Sign in');
     assert.equal(await db.collection('sessions').countDocuments({ userId: owner._id }), 0);
     assert.deepEqual(errors, []);
-    console.log('Local HTTPS browser smoke passed on two app instances. Checked shared limits, secure cookies, QR, changed prices, legacy requests, missing Web Locks, serialized cross-tab retries and one debit, retry after recovery, owner isolation, 24 history entries and global sign-out at 320, 375, 768 and 1440px.');
+    console.log('Local HTTPS browser smoke passed on two app instances. Checked shared limits, secure cookies, QR, changed prices, legacy requests, missing Web Locks, serialized cross-tab retries and one debit, retry after recovery, owner isolation, 24 history entries and global sign-out at 320, 375, 390, 768 and 1440px.');
   } finally {
     try { if (browser) await browser.close(); } finally { close(); }
   }
 }
 
 if (screenshots) console.log(`Masked screenshots in ${screenshots}`);
+if (reviewScreenshots) console.log(`Fresh responsive screenshots in ${reviewScreenshots}`);
 withProduction(run).catch(error => {
-  // Browser call logs may contain form values. Report only the stage and source location.
-  const line = error.stack?.match(/smoke-browser\.js:(\d+)/)?.[1];
-  console.error(`Local HTTPS check failed while ${step} (${error.name}, line ${line ?? 'unknown'}).`);
+  // Browser call logs may contain form values. Report only the stage and repository source location.
+  const sourceFrame = (error.stack ?? "").split(/\r?\n/).find(frame =>
+    /smoke-(?:browser|production)\.js:\d+:\d+/.test(frame) && !/smoke-browser\.js:52\d+:/.test(frame));
+  const source = sourceFrame?.match(/(smoke-(?:browser|production)\.js):(\d+):\d+/);
+  const location = source ? `${source[1]}:${source[2]}` : 'unknown';
+  const layoutFailure = error.message?.match(/^(.* overflows at \d+px \(document \d+px, viewport \d+px(?:, [a-z]+ \d+px inside \d+px)?\))$/)?.[1];
+  console.error(`Local HTTPS check failed while ${step} (${error.name}, ${location}${layoutFailure ? `, ${layoutFailure}` : ''}).`);
   process.exitCode = 1;
 });

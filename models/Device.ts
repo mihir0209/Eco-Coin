@@ -13,6 +13,7 @@ export interface IDevice extends Document {
   ecoCoins: number;
   status: 'good' | 'warning' | 'critical';
   lastCheck: Date;
+  measurementsReportedAt?: Date;
   batteryHealth?: number;
   performanceScore: number;
   isRecycled: boolean;
@@ -65,6 +66,9 @@ const DeviceSchema = new Schema<IDevice>(
     lastCheck: {
       type: Date,
       default: Date.now,
+    },
+    measurementsReportedAt: {
+      type: Date,
     },
     batteryHealth: {
       type: Number,

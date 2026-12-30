@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { userSchema, deviceSchema, notificationSchema, transactionSchema, rewardSchema, dashboardSchema, type ApiResponse, type PendingRedemption } from './types';
+import { userSchema, deviceSchema, notificationSchema, transactionSchema, rewardSchema, dashboardSchema, retiredResourceSchema, retirementPageSchema, operatorOverviewSchema, type ApiResponse, type PendingRedemption, type Reward } from './types';
 
 async function fetchAPI<T>(endpoint: string, schema: z.ZodType<T>, options?: RequestInit): Promise<ApiResponse<T>> {
   try {
@@ -28,6 +28,7 @@ async function fetchAPI<T>(endpoint: string, schema: z.ZodType<T>, options?: Req
 export type AccountAction = 'create-code' | 'remove-code' | 'sign-out-all';
 const post = (body: object) => ({ method: 'POST', body: JSON.stringify(body) });
 export const authApi = {
+  session: () => fetchAPI('/api/auth/session', userSchema),
   login: (email: string, password: string) => fetchAPI('/api/auth/login', userSchema, post({ email, password })),
   register: (name: string, email: string, password: string) => fetchAPI('/api/auth/register', userSchema, post({ name, email, password })),
   recover: (email: string, code: string, password: string) => fetchAPI('/api/auth/recover', z.object({}), post({ email, code, password })),
@@ -54,9 +55,29 @@ const redemptionSchema = z.object({
 });
 export const rewardApi = {
   list: () => fetchAPI('/api/rewards', z.array(rewardSchema)),
+  adminList: () => fetchAPI('/api/rewards?includeInactive=true', z.array(rewardSchema)),
+  create: (offer: Omit<Reward, '_id' | 'createdAt' | 'updatedAt'>) => fetchAPI('/api/rewards', rewardSchema, post(offer)),
+  update: (id: string, offer: Pick<Reward, 'title' | 'description' | 'costInCoins' | 'category' | 'isActive'>) =>
+    fetchAPI('/api/rewards', rewardSchema, { method: 'PUT', body: JSON.stringify({ id, ...offer }) }),
+  deactivate: (id: string) => fetchAPI(`/api/rewards?id=${encodeURIComponent(id)}`, z.object({}), { method: 'DELETE' }),
   redeem: ({ rewardId, key, expectedCost }: PendingRedemption, expectedOwnerId: string) => fetchAPI('/api/rewards/redeem', redemptionSchema,
     post({ rewardId, idempotencyKey: key, expectedOwnerId, expectedCost: expectedCost ?? null })),
 };
 export const dashboardApi = {
   getData: () => fetchAPI('/api/dashboard', dashboardSchema),
+};
+export const operatorApi = {
+  overview: () => fetchAPI('/api/admin/overview', operatorOverviewSchema),
+  resources: () => fetchAPI('/api/admin/retired-resources', z.array(retiredResourceSchema)),
+  retired: (resource: string, after?: string) => {
+    const query = new URLSearchParams({ resource });
+    if (after) query.set('after', after);
+    return fetchAPI(`/api/admin/retirement?${query}`, retirementPageSchema);
+  },
+  dispose: (input: { resource: string; recordId: string; snapshotHash: string; reason: string; evidence: string; payouts: { reference: string; amount: number }[]; password: string }) =>
+    fetchAPI('/api/admin/retirement', z.object({
+      disposition: z.object({ settledAt: z.string().datetime({ offset: true }), payoutCount: z.number().int().nonnegative(), totalAmount: z.number().finite() }).strict(),
+      idempotent: z.boolean(),
+    }).strict(), post(input)),
+  ledger: () => fetchAPI('/api/sync', z.object({ ledgerIntegrity: operatorOverviewSchema.shape.ledger }).strict()),
 };

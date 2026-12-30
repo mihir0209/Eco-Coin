@@ -74,3 +74,5 @@ device/lifecycle_monitor/wokwi/chips/*.chip.wasm
 device/lifecycle_monitor/wokwi/*.uf2
 **/__pycache__/
 
+.impeccable/
+

@@ -67,14 +67,14 @@ export function AccountSettings({ user, onRecoveryChange }: {
   return (
     <Dialog open={open} onOpenChange={value => { if (!busy) { choose(null); setOpen(value) } }}>
       <DialogTrigger asChild>
-        <Button variant="ghost" aria-label="Account settings" title="Account settings" className="h-11 gap-1 text-base has-[>svg]:px-1 sm:gap-2 sm:has-[>svg]:px-3">
-          <Avatar><AvatarImage src={user.avatar} alt="" /><AvatarFallback>{user.name.slice(0, 2).toUpperCase()}</AvatarFallback></Avatar>
+        <Button variant="ghost" aria-label="Account settings" title="Account settings" className="account-menu-trigger h-11 min-w-11 gap-1 text-base has-[>svg]:px-1 sm:gap-2 sm:has-[>svg]:px-3">
+          <Avatar><AvatarImage src={user.avatar} alt="" /><AvatarFallback className="account-avatar">{user.name.slice(0, 2).toUpperCase()}</AvatarFallback></Avatar>
           <span className="hidden max-w-32 truncate sm:inline">{user.name}</span><ChevronDown aria-hidden />
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent className="account-dialog">
         <DialogHeader>
-          <DialogTitle className="font-serif text-2xl">{code ? "Save your recovery code" : action ? labels[action] : "Account settings"}</DialogTitle>
+          <DialogTitle>{code ? "Save your recovery code" : action ? labels[action] : "Account settings"}</DialogTitle>
           <DialogDescription className="text-base">{user.email}</DialogDescription>
         </DialogHeader>
         {code ? (

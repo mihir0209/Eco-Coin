@@ -5,7 +5,7 @@ import connectDB, { disconnectDB } from '@/lib/mongodb';
 import User from '@/models/User';
 import Transaction from '@/models/Transaction';
 import RetirementDisposition from '@/models/RetirementDisposition';
-import { disposeRetiredRecord, listRetiredRecords, retiredCollection, retirementSnapshot, type DispositionInput } from '@/lib/retirement';
+import { disposeRetiredRecord, listRetiredRecords, resolveRetiredPayouts, retiredCollection, retirementSnapshot, type DispositionInput } from '@/lib/retirement';
 import { GET, POST } from '@/app/api/admin/retirement/route';
 import { dummyPassword, request, sessionCookie } from './api/helpers';
 
@@ -46,17 +46,76 @@ describe('Retirement disposition and preserved evidence', () => {
     expect(await RetirementDisposition.countDocuments({ recordId: doc._id })).toBe(0);
     const response = await POST(request('/api/admin/retirement', adminCookie, 'POST', { ...body, password: dummyPassword }));
     expect(response.status).toBe(200);
-    expect((await response.json()).data.idempotent).toBe(false);
+    const result = (await response.json()).data;
+    expect(result.idempotent).toBe(false);
+    expect(result.disposition.payoutCount).toBe(0);
+    expect(result.disposition.evidence).toBeUndefined();
+    expect(JSON.stringify(result)).not.toContain(administratorId);
     expect(await retiredCollection('HtlcEscrow').findOne({ _id: doc._id })).toEqual(doc);
   });
 
-  it('exports only allowlisted history, redacts nested secrets and binds snapshots', async () => {
-    await historical('ProductPassport', { name: 'Preserved passport', nested: { secretKey: 'never-export', count: 3 } });
+  it('exports only allowlisted metadata and dispositions without owner or beneficiary identifiers', async () => {
+    const ownerReference = new mongoose.Types.ObjectId();
+    const doc = await historical('ProductPassport', { userId: ownerReference, ownerEmail: 'owner@example.test', name: 'Preserved passport', nested: { secretKey: 'never-export', count: 3 } });
     await expect(listRetiredRecords('User')).rejects.toMatchObject({ status: 400 });
     const listed = await listRetiredRecords('ProductPassport');
-    expect(listed.records[0].record).toMatchObject({ name: 'Preserved passport', nested: { count: 3 } });
+    const record = listed.records.find(item => item.record._id === String(doc._id));
+    expect(record?.record).toEqual({ _id: String(doc._id), resource: 'ProductPassport', fields: {}, payoutOptions: [] });
     expect(JSON.stringify(listed)).not.toContain('never-export');
-    expect(listed.records[0].snapshotHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(JSON.stringify(listed)).not.toContain('owner@example.test');
+    expect(JSON.stringify(listed)).not.toContain(String(ownerReference));
+    expect(record?.snapshotHash).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('binds historical page cursors to one allowlisted resource', async () => {
+    await retiredCollection('ZkEmissionsProof').insertMany(Array.from({ length: 51 }, (_, sequence) => ({ _id: new mongoose.Types.ObjectId(), sequence })));
+    const first = await listRetiredRecords('ZkEmissionsProof');
+    expect(first.records).toHaveLength(50);
+    expect(first.next).toBeTruthy();
+    const second = await listRetiredRecords('ZkEmissionsProof', first.next!);
+    expect(second.records).toHaveLength(1);
+    await expect(listRetiredRecords('ProductPassport', first.next!)).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('binds anonymous payout references to an unchanged eligible resource snapshot', async () => {
+    const order = await historical('EnergyOrder', { userId: ownerId, side: 'buy', status: 'partially_filled', escrowCoinsLocked: 100, unitsKwh: 10, remainingKwh: 6, filledKwh: 4 });
+    const listed = await listRetiredRecords('EnergyOrder');
+    const review = listed.records.find(item => item.record._id === String(order._id))!;
+    expect(review.record.payoutOptions).toHaveLength(1);
+    const payoutReference = review.record.payoutOptions[0].reference;
+    expect(payoutReference).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(JSON.stringify(review)).not.toContain(ownerId);
+    await expect(resolveRetiredPayouts('EnergyOrder', String(order._id), review.snapshotHash, [{ reference: payoutReference, amount: 60 }]))
+      .resolves.toEqual([{ userId: ownerId, amount: 60 }]);
+    await expect(resolveRetiredPayouts('EnergyOrder', String(order._id), review.snapshotHash, [{ reference: ownerId, amount: 60 }]))
+      .rejects.toMatchObject({ status: 409 });
+    await expect(resolveRetiredPayouts('EnergyOrder', String(order._id), '0'.repeat(64), [{ reference: payoutReference, amount: 60 }]))
+      .rejects.toMatchObject({ status: 409 });
+  });
+
+  it('settles only a complete snapshot-bound anonymous payout plan through the admin route', async () => {
+    const order = await historical('EnergyOrder', { userId: ownerId, side: 'buy', status: 'partially_filled', escrowCoinsLocked: 100, unitsKwh: 10, remainingKwh: 6, filledKwh: 4 });
+    const response = await GET(request('/api/admin/retirement?resource=EnergyOrder', adminCookie));
+    const review = (await response.json()).data.records.find((item: { record: { _id: string } }) => item.record._id === String(order._id));
+    const before = (await User.findById(ownerId).orFail()).totalEcoCoins;
+    const body = {
+      resource: 'EnergyOrder', recordId: String(order._id), snapshotHash: review.snapshotHash,
+      reason: 'Reconciled the exact remaining order escrow',
+      evidence: 'Confirmed the order quantities, owner consent and the persisted escrow amount.',
+      payouts: review.record.payoutOptions.map((option: { reference: string; maxAmount: number }) => ({ reference: option.reference, amount: option.maxAmount })),
+      password: dummyPassword,
+    };
+    const settled = await POST(request('/api/admin/retirement', adminCookie, 'POST', body));
+    expect(settled.status).toBe(200);
+    const result = (await settled.json()).data;
+    expect(result).toMatchObject({ idempotent: false, disposition: { payoutCount: 1, totalAmount: 60 } });
+    expect(JSON.stringify(result)).not.toContain(ownerId);
+    expect((await User.findById(ownerId).orFail()).totalEcoCoins).toBe(before + 60);
+    const retry = await POST(request('/api/admin/retirement', adminCookie, 'POST', body));
+    expect(retry.status).toBe(200);
+    expect((await retry.json()).data).toMatchObject({ idempotent: true });
+    expect((await POST(request('/api/admin/retirement', adminCookie, 'POST', { ...body, payouts: [] }))).status).toBe(409);
+    expect((await User.findById(ownerId).orFail()).totalEcoCoins).toBe(before + 60);
   });
 
   it('settles a matured stake once under concurrent retries and preserves original evidence', async () => {

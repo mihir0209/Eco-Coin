@@ -1,10 +1,9 @@
-import { Leaf } from "lucide-react"
-
-export function Brand() {
+export function Brand({ showEdition = true, wordmarkOnly = false }: { showEdition?: boolean; wordmarkOnly?: boolean }) {
   return (
-    <div className="inline-flex items-center gap-2.5 font-serif text-2xl font-bold text-primary max-[360px]:gap-2 max-[360px]:text-xl">
-      <span className="rounded-lg bg-primary p-2 text-primary-foreground"><Leaf aria-hidden className="size-5" /></span>
-      Eco-Coin
-    </div>
+    <span className="brand-lockup">
+      {!wordmarkOnly && <span className="brand-mark" aria-hidden="true"><span className="brand-weave" /></span>}
+      <span className="brand-wordmark">eco<span>—</span>coin</span>
+      {!wordmarkOnly && showEdition && <span className="brand-edition" aria-hidden="true">DEVICE RECORD<br />EDITION 01</span>}
+    </span>
   )
 }

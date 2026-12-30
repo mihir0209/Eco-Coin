@@ -14,7 +14,6 @@ import {
   CircleHelp,
   Download,
   FileDown,
-  FlaskConical,
   LoaderCircle,
   LockKeyhole,
   Plus,
@@ -22,6 +21,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { Brand } from "@/components/brand";
 import {
   estimateLifecyclePrefix,
   type LifecycleForecast,
@@ -828,14 +828,11 @@ export function LifecycleResearchWorkbench({ series, benchmark, fixtureHashes }:
       <a className="skip-link" href="#research-main">Skip to the research workbench</a>
       <header className="research-header">
         <div className="research-brand">
-          <div className="research-brand-mark"><Activity aria-hidden="true" /></div>
-          <div>
-            <p className="research-kicker">Eco-Coin / laboratory series</p>
-            <p className="research-wordmark">Lifecycle research <span>bench</span></p>
-          </div>
+          <Brand showEdition={false} />
+          <span className="research-wordmark">Lifecycle research</span>
         </div>
         <div className="research-header-meta">
-          <span className="local-indicator"><span /> Local browser only</span>
+          <span className="local-indicator"><span aria-hidden="true" /> Local browser only</span>
           <span className="research-index-label">Notebook v1 · CAP-REF v1</span>
         </div>
       </header>
@@ -846,22 +843,12 @@ export function LifecycleResearchWorkbench({ series, benchmark, fixtureHashes }:
           <strong>RESEARCH ONLY</strong>
           <span>Experimental 80% threshold · Forecast unit: additional reference-test occasions · No product-life or safety claim</span>
         </div>
-        <span className="research-banner-code">LIFE / 01</span>
       </section>
 
-      <main id="research-main" className="research-main">
+      <main id="research-main" className="research-main" tabIndex={-1}>
         <section className="research-intro">
-          <div>
-            <p className="research-overline"><FlaskConical aria-hidden="true" /> Capacity study</p>
-            <h1>What does the measured series say?</h1>
-            <p className="research-lede">Explore four NASA reference histories, then keep your own standardized lab readings in this browser. The estimator counts tests; it does not predict time or cycles.</p>
-          </div>
-          <div className="provenance-stamp" aria-label="NASA Ames PCoE randomized battery usage dataset, Zenodo version 1, CC BY 4.0">
-            <span className="provenance-stamp-label">Source collection</span>
-            <strong>NASA Ames PCoE</strong>
-            <span>Randomized use · Zenodo v1</span>
-            <span>CC BY 4.0 · 4 cells</span>
-          </div>
+          <h1>What does the measured series say?</h1>
+          <p className="research-lede">Explore four NASA reference histories or keep your own lab readings in this browser. Forecasts count additional reference tests, not time or cycles.</p>
         </section>
 
         {dataIssues.length > 0 && (
@@ -873,7 +860,7 @@ export function LifecycleResearchWorkbench({ series, benchmark, fixtureHashes }:
 
         <div className="research-workspace">
           <aside className="specimen-rail" aria-label="Research notebooks">
-            <div className="rail-section-heading"><span>01 / NASA cells</span><span>{series.cells.length.toString().padStart(2, "0")}</span></div>
+            <div className="rail-section-heading"><span>NASA reference cells</span><span>{series.cells.length.toString().padStart(2, "0")}</span></div>
             <div className="specimen-list" role="group" aria-label="Select NASA cell">
               {cellDisplays.map((cell) => {
                 const active = cell.cellId === selectedCellId;
@@ -898,8 +885,9 @@ export function LifecycleResearchWorkbench({ series, benchmark, fixtureHashes }:
               })}
             </div>
 
+            <p className="rail-provenance">NASA Ames PCoE · Randomized use · Zenodo v1 · CC BY 4.0</p>
             <div className="rail-rule" />
-            <div className="rail-section-heading"><span>02 / Local lab</span><span>{notebookStore?.experiments.length ?? 0} / {MAX_LIFECYCLE_NOTEBOOKS}</span></div>
+            <div className="rail-section-heading"><span>Local lab notebooks</span><span>{notebookStore?.experiments.length ?? 0} / {MAX_LIFECYCLE_NOTEBOOKS}</span></div>
             {notebookStore && notebookStore.experiments.length > 0 ? (
               <div className="notebook-list" role="group" aria-label="Select local notebook">
                 {notebookStore.experiments.slice(notebookListPage * 10, notebookListPage * 10 + 10).map((notebook) => {
