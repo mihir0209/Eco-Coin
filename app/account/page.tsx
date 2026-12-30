@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react"
 import { useRouter } from "next/navigation"
+import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Brand } from "@/components/brand"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -72,15 +73,18 @@ const icons = { smartphone: Smartphone, laptop: Laptop, monitor: Monitor, tablet
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
 const formatDate = (value: string) => dates.format(new Date(value))
 
-type DeviceProps = { device: Device; onRecorded: (message: string) => void }
+type DeviceProps = { device: Device; onRecorded: (message: string) => void; canUseValueFlows?: boolean }
 
-function RecyclingAction({ device, onRecorded }: DeviceProps) {
+function RecyclingAction({ device, onRecorded, canUseValueFlows = true }: DeviceProps) {
   const [open, setOpen] = useState(false)
   const [recording, setRecording] = useState(false)
   const [error, setError] = useState("")
 
   if (device.ecoCoins === null) {
     return <p className="max-w-prose text-muted-foreground sm:pl-15">Recycling credit unavailable. Contact the evaluation team to review this device.</p>
+  }
+  if (!canUseValueFlows) {
+    return <p className="max-w-prose text-muted-foreground sm:pl-15">Verify your email before recording value-bearing recycling points.</p>
   }
 
   async function record() {
@@ -120,7 +124,7 @@ function RecyclingAction({ device, onRecorded }: DeviceProps) {
   )
 }
 
-function DeviceRow({ device, onRecorded }: DeviceProps) {
+function DeviceRow({ device, onRecorded, canUseValueFlows = true }: DeviceProps) {
   const Icon = icons[device.type]
   const hasReportedMeasurements = Boolean(device.measurementsReportedAt)
     || new Date(device.lastCheck).getTime() - new Date(device.createdAt || device.lastCheck).getTime() > 1000
@@ -138,7 +142,7 @@ function DeviceRow({ device, onRecorded }: DeviceProps) {
         <div><dt>Life estimate</dt><dd>{device.eolPrediction}</dd></div>
       </dl>
       <div className="device-record-footer"><p>{hasReportedMeasurements ? `Device readings received · ${formatDate(device.measurementsReportedAt || device.lastCheck)}` : "No device readings received · initial health and performance are defaults"}</p><span>Remaining life is an estimate</span></div>
-      <RecyclingAction device={device} onRecorded={onRecorded} />
+      <RecyclingAction device={device} onRecorded={onRecorded} canUseValueFlows={canUseValueFlows} />
     </li>
   )
 }
@@ -370,6 +374,11 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
         </div>
       </header>
       <main id="owner-main" className="owner-main" tabIndex={-1}>
+        {!user.canUseValueFlows && <section className="mb-6 rounded-xl border border-primary/30 bg-card p-5" role="status">
+          <h2 className="font-semibold">Verify your email before using value flows</h2>
+          <p className="mt-1 text-muted-foreground">Your account record is available, but device credits, recycling points and offer redemption stay disabled until email ownership is confirmed.</p>
+          <Link className="account-text-link mt-3 inline-block" href={`/verify-email?email=${encodeURIComponent(user.email)}`}>Open email verification</Link>
+        </section>}
         <section className="account-record-intro" aria-labelledby="return-route-title">
           <div className="account-record-intro-copy">
             <p className="account-kicker">YOUR ACCOUNT / DEVICE RECORD</p>
@@ -394,7 +403,9 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
           <TabsContent value="devices">
             <div className="owner-section-heading">
         <div><p className="account-section-index">YOUR DEVICES / ACTIVE RECORDS</p><h2>Devices in your record</h2><p>Review reported values here. Add the one-use manufacturer code for a device you own.</p></div>
-              <RegisterDevice ownerId={ownerId} onSuccess={fetchDashboardData} />
+              {user.canUseValueFlows
+                ? <RegisterDevice ownerId={ownerId} onSuccess={fetchDashboardData} />
+                : <p className="max-w-prose text-muted-foreground">Verify your email before adding a device for points.</p>}
             </div>
             <p className="owner-data-note">Each measurement shows its source and last update. Initial health and performance may begin at 100 until the device reports values; life left is an estimate.</p>
             {(showAlerts || !!notifications?.length || notificationsError) && (
@@ -413,7 +424,7 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
             )}
             {devices.length ? (
               <>
-                <ul className="device-record-list">{devices.map(device => <DeviceRow key={device._id} device={device} onRecorded={onRecorded} />)}</ul>
+                 <ul className="device-record-list">{devices.map(device => <DeviceRow key={device._id} device={device} onRecorded={onRecorded} canUseValueFlows={user.canUseValueFlows} />)}</ul>
               </>
             ) : (
               <div className="owner-empty">
@@ -480,11 +491,11 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
             </div>
           </TabsContent>
           <TabsContent value="rewards">
-            <div className="owner-section-heading offers-heading"><div><p className="account-section-index">EVALUATION CATALOG / NO FULFILLMENT</p><h2>Offers are listed for evaluation.</h2><p>Redeeming deducts points and creates a receipt. It does not deliver a product, discount or donation.</p></div><div className="offers-balance"><span>YOUR ACCOUNT BALANCE</span><strong>{user.totalEcoCoins}</strong><small>Eco-Coins · nontransferable entries</small></div></div>
-            <div className="history-layout offers-layout">
-              <section>
-                <h3 className="owner-subhead">Evaluation offers</h3>
-                <p className="mt-1 text-muted-foreground">Redeeming deducts points and creates a receipt. No goods, discounts or donations are delivered.</p>
+             <div className="owner-section-heading offers-heading"><div><p className="account-section-index">EVALUATION CATALOG / NO FULFILLMENT</p><h2>Offers are listed for evaluation.</h2><p>Redeeming deducts points and creates a receipt. It does not deliver a product, discount or donation.</p></div><div className="offers-balance"><span>YOUR ACCOUNT BALANCE</span><strong>{user.totalEcoCoins}</strong><small>Eco-Coins · nontransferable entries</small></div></div>
+             <div className="history-layout offers-layout">
+               <section>
+                 <h3 className="owner-subhead">Evaluation offers</h3>
+                 <p className="mt-1 text-muted-foreground">{user.canUseValueFlows ? "Redeeming deducts points and creates a receipt. No goods, discounts or donations are delivered." : "Verify your email before points can be redeemed."}</p>
                 {(intentError || redemptionError) && <p className="mt-4 text-destructive" role="alert">{intentError || redemptionError}</p>}
                 {rewardsError && <div className="mt-4" role="alert">{rewardsError}<Button variant="link" onClick={fetchRewards}>Retry catalog</Button></div>}
                 {pendingRedemption && !intentError && <div className="mt-5 space-y-3 rounded-xl bg-card p-4" role="status">
@@ -492,7 +503,7 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
                     <p>{pendingRedemption.expectedCost === undefined
                       ? "Check for a receipt from your earlier request. This check won’t spend points."
                       : `Your ${pendingRedemption.expectedCost} Eco-Coin request is pending. Retry to finish it or recover your receipt. You’ll only be charged once.`}</p>
-                    <Button className="h-11" onClick={() => handleRedeem()}>{pendingRedemption.expectedCost === undefined ? "Check for receipt" : "Retry pending redemption"}</Button>
+                     <Button className="h-11" onClick={() => handleRedeem()} disabled={!user.canUseValueFlows}>{pendingRedemption.expectedCost === undefined ? "Check for receipt" : "Retry pending redemption"}</Button>
                   </>}
                 </div>}
                 {!rewardsError && !rewards?.length && <p role="status" className="mt-6 text-muted-foreground">{rewards ? "No offers available." : "Loading offers…"}</p>}
@@ -501,7 +512,7 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
                     <li key={reward._id}>
                       <h3>{reward.title}</h3>
                       <p>{reward.description}</p>
-                      <Button className="offer-redeem" aria-label={`Redeem ${reward.title} for ${reward.costInCoins} Eco-Coins`} onClick={() => handleRedeem(reward)} disabled={redeeming || !!pendingRedemption || !!intentError || user.totalEcoCoins < reward.costInCoins}>Redeem for {reward.costInCoins} Eco-Coins</Button>
+                       <Button className="offer-redeem" aria-label={`Redeem ${reward.title} for ${reward.costInCoins} Eco-Coins`} onClick={() => handleRedeem(reward)} disabled={!user.canUseValueFlows || redeeming || !!pendingRedemption || !!intentError || user.totalEcoCoins < reward.costInCoins}>Redeem for {reward.costInCoins} Eco-Coins</Button>
                     </li>
                   ))}
                 </ul>

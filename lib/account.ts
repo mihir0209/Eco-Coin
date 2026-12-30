@@ -4,6 +4,7 @@ import Session from '@/models/Session';
 import User, { type IUser } from '@/models/User';
 import { ApiError } from '@/lib/http';
 import { hashPassword } from '@/lib/password';
+import { hasOperatorRole, ownerAccountQuery } from '@/lib/access-policy';
 
 const codeHash = (code: string) => createHash('sha256').update(code).digest('hex');
 const invalidCode = () => new ApiError(400, 'Check your email and recovery code. You can only use a code once.');
@@ -14,10 +15,10 @@ function currentAccount(user: IUser) {
 }
 
 export async function updateRecoveryCode(user: IUser, create: boolean) {
-  if (user.isAdmin) throw new ApiError(403, 'Administrator accounts cannot use recovery codes.');
+  if (hasOperatorRole(user)) throw new ApiError(403, 'Operator accounts cannot use owner recovery codes.');
   const code = create ? randomBytes(24).toString('hex') : undefined;
   const result = await User.updateOne({
-    ...currentAccount(user), isAdmin: { $ne: true }, recoveryCodeHash: user.recoveryCodeHash ?? null,
+    ...currentAccount(user), ...ownerAccountQuery(), recoveryCodeHash: user.recoveryCodeHash ?? null,
   }, code ? { $set: { recoveryCodeHash: codeHash(code) } } : { $unset: { recoveryCodeHash: 1 } });
   if (!result.matchedCount) throw new ApiError(409, 'Your account changed. Reload before updating recovery.');
   return { code };
@@ -32,7 +33,11 @@ export async function signOutEverywhere(user: IUser) {
 }
 
 export async function recoverAccount(email: string, code: string, password: string) {
-  const match = { email, recoveryCodeHash: codeHash(code), isAdmin: { $ne: true } };
+  const match = {
+    email,
+    recoveryCodeHash: codeHash(code),
+    ...ownerAccountQuery(),
+  };
   const owner = await User.findOne(match).select('sessionVersion');
   if (!owner) throw invalidCode();
   const passwordHash = await hashPassword(password);

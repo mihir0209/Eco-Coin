@@ -19,7 +19,7 @@ async function main() {
       if (result.matchedCount !== 1) throw new CommandError('Account changed during provisioning');
       await db.collection('sessions').deleteMany({ userId: user._id }, { session });
     });
-    console.log('Administrator provisioned; sign in again. No password or balance was changed.');
+    console.log('Legacy private-evaluation administrator provisioned. This does not grant public roles; use reviewed role provisioning for explicit public access.');
   } finally { await mongoose.disconnect(); }
 }
 main().catch(error => {

@@ -2,12 +2,11 @@ import { NextResponse } from 'next/server';
 import Device from '@/models/Device';
 import Transaction from '@/models/Transaction';
 import { transactionPage } from '@/lib/history';
-import { requireUser, publicUser, publicDevice, assertOwnerQuery } from '@/lib/auth';
-import { ApiError, apiRoute } from '@/lib/http';
+import { requireOwner, publicUser, publicDevice, assertOwnerQuery } from '@/lib/auth';
+import { apiRoute } from '@/lib/http';
 
 export const GET = apiRoute('/api/dashboard', async request => {
-  const user = await requireUser(request);
-  if (user.isAdmin) throw new ApiError(403, 'Owner account dashboard unavailable to administrators');
+  const user = await requireOwner(request);
   assertOwnerQuery(request, user);
   const startOfMonth = new Date();
   startOfMonth.setDate(1);

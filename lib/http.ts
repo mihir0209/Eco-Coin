@@ -15,9 +15,9 @@ export function apiError(error: unknown): NextResponse {
 }
 
 type RouteLabel =
-  | '/api/admin/overview' | '/api/admin/retired-resources' | '/api/admin/retirement'
+  | '/api/admin/invitations' | '/api/admin/overview' | '/api/admin/retired-resources' | '/api/admin/retirement'
   | '/api/auth/account' | '/api/auth/login' | '/api/auth/logout'
-  | '/api/auth/recover' | '/api/auth/register' | '/api/auth/session' | '/api/dashboard'
+  | '/api/auth/recover' | '/api/auth/register' | '/api/auth/session' | '/api/auth/verify-email' | '/api/auth/verification-request' | '/api/dashboard'
   | '/api/devices' | '/api/devices/credentials' | '/api/devices/recycle' | '/api/devices/register'
   | '/api/notifications' | '/api/rewards' | '/api/rewards/redeem' | '/api/sync' | '/api/transactions' | '/api/users';
 const methods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);

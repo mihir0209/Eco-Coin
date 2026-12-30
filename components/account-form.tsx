@@ -33,7 +33,7 @@ export function AccountForm({ mode }: { mode: "login" | "register" }) {
     setBusy(true)
     setError("")
     const result = recovering ? await authApi.recover(email, String(fields.get("code")), password)
-      : registering ? await authApi.register(String(fields.get("name")), email, password)
+      : registering ? await authApi.register(String(fields.get("name")), email, password, String(fields.get("invitationToken") || "") || undefined)
       : await authApi.login(email, password)
     if (!result.success) {
       setError(recovering && result.uncertain
@@ -42,7 +42,10 @@ export function AccountForm({ mode }: { mode: "login" | "register" }) {
     } else if (recovering) {
       setReset(true)
       setRecovering(false)
-    } else if (result.data) {
+    } else if (registering && result.data && "registrationPending" in result.data) {
+      router.replace(`/verify-email?email=${encodeURIComponent(email)}`)
+      return
+    } else if (result.data && "workspace" in result.data) {
       router.replace(result.data.workspace === "operator" ? "/operator" : "/account")
       return
     } else {
@@ -76,6 +79,10 @@ export function AccountForm({ mode }: { mode: "login" | "register" }) {
               <Label htmlFor="name">Full name</Label>
               <Input id="name" name="name" autoComplete="name" required maxLength={200} disabled={busy} />
             </div>}
+            {registering && <div className="space-y-2">
+              <Label htmlFor="invitationToken">Invitation token <span className="text-muted-foreground">(invited pilot)</span></Label>
+              <Input id="invitationToken" name="invitationToken" autoComplete="off" spellCheck={false} autoCapitalize="none" maxLength={120} disabled={busy} />
+            </div>}
             <div className="space-y-2">
               <Label htmlFor="email">Email</Label>
               <Input id="email" name="email" type="email" autoComplete="username" required maxLength={200} disabled={busy} />
@@ -107,6 +114,7 @@ export function AccountForm({ mode }: { mode: "login" | "register" }) {
           {!recovering && <p className="account-switch">{registering ? "Already have an account?" : "New to Eco-Coin?"}{" "}
             <Link className="account-text-link" href={registering ? "/login" : "/register"}>{registering ? "Sign in" : "Create an account"}</Link>
           </p>}
+          {registering && <p className="account-form-copy">Paste the single-use invitation token if your invitation requires one. Leave this blank for private-evaluation registration.</p>}
           <p className="account-form-footnote">Eco-Coins are nontransferable evaluation points. No cryptocurrency or delivery service.</p>
       </section>
     </main>

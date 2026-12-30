@@ -3,7 +3,7 @@ import AuthAttempt from '@/models/AuthAttempt';
 import { ApiError } from '@/lib/http';
 import connectDB from '@/lib/mongodb';
 
-const limits = { login: 10, register: 4, recover: 6, confirm: 12 } as const;
+const limits = { login: 10, register: 4, recover: 6, confirm: 12, verify: 6, invitation: 8 } as const;
 
 async function consume(key: string, max: number, windowSeconds: number) {
   const now = Date.now();

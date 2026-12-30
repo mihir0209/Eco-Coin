@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
 import Notification from '@/models/Notification';
-import { requireUser, assertOwnerQuery } from '@/lib/auth';
+import { requireOwner, assertOwnerQuery } from '@/lib/auth';
 import { ApiError, apiRoute, assertSameOrigin, objectId, parseBody, onlyFields } from '@/lib/http';
 
 export const GET = apiRoute('/api/notifications', async request => {
-  const user = await requireUser(request);
+  const user = await requireOwner(request);
   assertOwnerQuery(request, user);
   const isRead = request.nextUrl.searchParams.get('isRead');
   const query = { userId: user._id, ...(isRead === null ? {} : { isRead: isRead === 'true' }) };
@@ -14,7 +14,7 @@ export const GET = apiRoute('/api/notifications', async request => {
 
 export const PUT = apiRoute('/api/notifications', async request => {
   assertSameOrigin(request);
-  const user = await requireUser(request);
+  const user = await requireOwner(request);
   const body = await parseBody(request);
   onlyFields(body, ['id', 'isRead']);
   if (body.isRead !== true) throw new ApiError(400, 'isRead must be true');
@@ -25,7 +25,7 @@ export const PUT = apiRoute('/api/notifications', async request => {
 
 const unsupported = apiRoute('/api/notifications', async request => {
   assertSameOrigin(request);
-  await requireUser(request);
+  await requireOwner(request);
   throw new ApiError(405, 'Notifications are system-generated and retained');
 });
 export { unsupported as POST, unsupported as DELETE };

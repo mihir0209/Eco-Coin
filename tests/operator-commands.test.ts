@@ -98,4 +98,41 @@ describe('Explicit operator commands against disposable records', () => {
     expect(await codes.find({ code: 'DEMODEV1-0100' }).toArray()).toEqual([claimed]);
     expect(await offers.find(reward).toArray()).toEqual([editedOffer]);
   });
+
+  it('migrates legacy administrators idempotently and requires reviewed provisioning for public roles', async () => {
+    const db = mongoose.connection.db!;
+    const legacyId = new mongoose.Types.ObjectId();
+    const targetId = new mongoose.Types.ObjectId();
+    const secondTargetId = new mongoose.Types.ObjectId();
+    await db.collection('users').insertMany([
+      { _id: legacyId, name: 'Legacy operator', email: 'legacy-migration@example.test', passwordHash: 'legacy-hash', isAdmin: true, sessionVersion: 0 },
+      { _id: targetId, name: 'First reviewed operator', email: 'first-reviewed@example.test', passwordHash: 'target-hash', isAdmin: false, accessState: 'verified', emailVerifiedAt: new Date(), sessionVersion: 0 },
+      { _id: secondTargetId, name: 'Second reviewed operator', email: 'second-reviewed@example.test', passwordHash: 'target-hash', isAdmin: false, accessState: 'verified', emailVerifiedAt: new Date(), sessionVersion: 0 },
+    ]);
+    await db.collection('sessions').insertOne({ userId: legacyId, tokenHash: 'legacy-session' });
+
+    await cli('scripts/migrate-identity.js');
+    const migrated = await db.collection('users').findOne({ _id: legacyId });
+    expect(migrated).toMatchObject({
+      isAdmin: true,
+      roles: ['catalog_operator', 'retirement_operator', 'ledger_auditor'],
+      roleGrantSource: 'legacy_private_evaluation', roleMigrationVersion: 1,
+    });
+    expect(await db.collection('sessions').countDocuments({ userId: legacyId })).toBe(0);
+    expect(await db.collection('accessroleaudits').countDocuments({ targetUserId: legacyId, action: 'legacy_migrated' })).toBe(1);
+
+    const rerun = await cli('scripts/migrate-identity.js');
+    expect(rerun.stdout).toMatch(/already completed/);
+    expect(await db.collection('accessroleaudits').countDocuments({ targetUserId: legacyId, action: 'legacy_migrated' })).toBe(1);
+
+    await cli('scripts/provision-role.js', ['first-reviewed@example.test', 'access_administrator', 'grant', 'legacy-migration@example.test', 'bootstrap review']);
+    const first = await db.collection('users').findOne({ _id: targetId });
+    expect(first).toMatchObject({ roles: ['access_administrator'], roleGrantSource: 'reviewed', roleMigrationVersion: 1, sessionVersion: 1 });
+    await expect(cli('scripts/provision-role.js', ['second-reviewed@example.test', 'access_administrator', 'grant', 'legacy-migration@example.test', 'second bootstrap'])).rejects.toMatchObject({ code: 1 });
+
+    await cli('scripts/provision-role.js', ['second-reviewed@example.test', 'catalog_operator', 'grant', 'first-reviewed@example.test', 'catalog review']);
+    const second = await db.collection('users').findOne({ _id: secondTargetId });
+    expect(second).toMatchObject({ roles: ['catalog_operator'], roleGrantSource: 'reviewed', roleMigrationVersion: 1, sessionVersion: 1 });
+    expect(await db.collection('accessroleaudits').countDocuments({ action: 'role_granted' })).toBe(2);
+  });
 });

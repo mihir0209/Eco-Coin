@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
-import { assertExpectedOwner, publicDevice, requireUser } from '@/lib/auth';
+import { assertExpectedOwner, publicDevice, requireValueFlowOwner } from '@/lib/auth';
 import { registerDevice } from '@/lib/settlement';
 import { ApiError, apiRoute, assertSameOrigin, parseBody, onlyFields } from '@/lib/http';
 
 export const POST = apiRoute('/api/devices/register', async request => {
   assertSameOrigin(request);
-  const user = await requireUser(request);
+  const user = await requireValueFlowOwner(request);
   const body = await parseBody(request);
   onlyFields(body, ['code', 'expectedOwnerId']);
   if (body.expectedOwnerId !== undefined) assertExpectedOwner(user, body.expectedOwnerId);

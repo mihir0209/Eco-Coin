@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
 import User from '@/models/User';
-import { publicUser, requireUser } from '@/lib/auth';
+import { publicUser, requireOwner } from '@/lib/auth';
 import { ApiError, apiRoute, assertSameOrigin, parseBody, text, onlyFields } from '@/lib/http';
 
 export const GET = apiRoute('/api/users', async request => {
-  const user = await requireUser(request);
+  const user = await requireOwner(request);
   const id = request.nextUrl.searchParams.get('id');
   const email = request.nextUrl.searchParams.get('email');
   if ((id && id !== String(user._id)) || (email && email.toLowerCase() !== user.email)) throw new ApiError(403, 'Owner access required');
@@ -13,7 +13,7 @@ export const GET = apiRoute('/api/users', async request => {
 
 export const PUT = apiRoute('/api/users', async request => {
   assertSameOrigin(request);
-  const user = await requireUser(request);
+  const user = await requireOwner(request);
   const body = await parseBody(request);
   onlyFields(body, ['name', 'avatar']);
   const update: { name?: string; avatar?: string } = {};
@@ -30,7 +30,7 @@ export const PUT = apiRoute('/api/users', async request => {
 
 const unsupported = apiRoute('/api/users', async request => {
   assertSameOrigin(request);
-  await requireUser(request);
+  await requireOwner(request);
   throw new ApiError(405, 'Use registration or profile endpoints; account deletion is unavailable');
 });
 export { unsupported as POST, unsupported as DELETE };

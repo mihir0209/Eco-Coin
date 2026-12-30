@@ -75,6 +75,16 @@ describe('Authentication lifecycle', () => {
     expect(migrated.password).toBeUndefined();
     expect(await verifyPassword(dummyPassword, migrated.passwordHash)).toBe(true);
   });
+  it('revokes a previously issued cookie immediately when account access is suspended', async () => {
+    const user = await User.create({
+      name: 'Suspended dummy', email: 'suspended-dummy@example.test', password: dummyPassword,
+      accessState: 'verified', emailVerifiedAt: new Date(),
+    });
+    const cookie = await import('./helpers').then(({ sessionCookie }) => sessionCookie(String(user._id)));
+    await User.updateOne({ _id: user._id }, { $set: { accessState: 'suspended' } });
+    expect((await current(request('/api/auth/session', cookie))).status).toBe(401);
+    expect((await login(request('/api/auth/login', '', 'POST', { email: user.email, password: dummyPassword }))).status).toBe(401);
+  });
   it('shares the normalized attempt budget across clients and opens the next window before TTL cleanup', async () => {
     const name = 'window@example.test';
     const now = Date.now();

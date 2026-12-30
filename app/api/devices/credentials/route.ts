@@ -1,12 +1,12 @@
 import { randomBytes } from 'crypto';
 import { NextResponse } from 'next/server';
 import Device from '@/models/Device';
-import { requireUser, confirmPassword } from '@/lib/auth';
+import { requireValueFlowOwner, confirmPassword } from '@/lib/auth';
 import { ApiError, apiRoute, assertSameOrigin, objectId, parseBody, onlyFields } from '@/lib/http';
 
 export const POST = apiRoute('/api/devices/credentials', async request => {
   assertSameOrigin(request);
-  const owner = await requireUser(request);
+  const owner = await requireValueFlowOwner(request);
   const body = await parseBody(request);
   onlyFields(body, ['deviceId', 'password']);
   const deviceId = objectId(body.deviceId);

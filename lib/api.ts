@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { userSchema, deviceSchema, notificationSchema, transactionSchema, rewardSchema, dashboardSchema, retiredResourceSchema, retirementPageSchema, operatorOverviewSchema, type ApiResponse, type PendingRedemption, type Reward } from './types';
+import { sessionUserSchema, deviceSchema, notificationSchema, transactionSchema, rewardSchema, dashboardSchema, retiredResourceSchema, retirementPageSchema, operatorOverviewSchema, type ApiResponse, type PendingRedemption, type Reward } from './types';
 
 async function fetchAPI<T>(endpoint: string, schema: z.ZodType<T>, options?: RequestInit): Promise<ApiResponse<T>> {
   try {
@@ -28,9 +28,13 @@ async function fetchAPI<T>(endpoint: string, schema: z.ZodType<T>, options?: Req
 export type AccountAction = 'create-code' | 'remove-code' | 'sign-out-all';
 const post = (body: object) => ({ method: 'POST', body: JSON.stringify(body) });
 export const authApi = {
-  session: () => fetchAPI('/api/auth/session', userSchema),
-  login: (email: string, password: string) => fetchAPI('/api/auth/login', userSchema, post({ email, password })),
-  register: (name: string, email: string, password: string) => fetchAPI('/api/auth/register', userSchema, post({ name, email, password })),
+  session: () => fetchAPI('/api/auth/session', sessionUserSchema),
+  login: (email: string, password: string) => fetchAPI('/api/auth/login', sessionUserSchema, post({ email, password })),
+  register: (name: string, email: string, password: string, invitationToken?: string) =>
+    fetchAPI('/api/auth/register', z.union([sessionUserSchema, z.object({ registrationPending: z.literal(true) })]),
+      post({ name, email, password, ...(invitationToken ? { invitationToken } : {}) })),
+  verifyEmail: (token: string) => fetchAPI('/api/auth/verify-email', z.object({}), post({ token })),
+  requestVerification: (email: string) => fetchAPI('/api/auth/verification-request', z.object({}), post({ email })),
   recover: (email: string, code: string, password: string) => fetchAPI('/api/auth/recover', z.object({}), post({ email, code, password })),
   account: (action: AccountAction, expectedOwnerId: string, password: string) => fetchAPI('/api/auth/account',
     z.object({ code: z.string().regex(/^[a-f0-9]{48}$/).optional() }), post({ action, expectedOwnerId, password })),
@@ -79,5 +83,5 @@ export const operatorApi = {
       disposition: z.object({ settledAt: z.string().datetime({ offset: true }), payoutCount: z.number().int().nonnegative(), totalAmount: z.number().finite() }).strict(),
       idempotent: z.boolean(),
     }).strict(), post(input)),
-  ledger: () => fetchAPI('/api/sync', z.object({ ledgerIntegrity: operatorOverviewSchema.shape.ledger }).strict()),
+  ledger: () => fetchAPI('/api/sync', z.object({ ledgerIntegrity: operatorOverviewSchema.shape.ledger.unwrap() }).strict()),
 };

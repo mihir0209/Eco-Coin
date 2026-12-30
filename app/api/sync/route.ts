@@ -2,7 +2,8 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
-import { requireUser } from '@/lib/auth';
+import { requireAnyRole, requireOwner, requireUser } from '@/lib/auth';
+import { evaluationSettlementsEnabled, ownerAccountQuery, rolesForUser } from '@/lib/access-policy';
 import { ApiError, apiError, apiRoute, objectId, readBodyText, requestOrigin } from '@/lib/http';
 import { recycleDevice } from '@/lib/settlement';
 import Device from '@/models/Device';
@@ -48,6 +49,7 @@ async function readSubmission(request: NextRequest): Promise<unknown> {
 // Device HMAC authentication deliberately does not depend on a browser cookie or browser Origin.
 export const POST = apiRoute('/api/sync', async request => {
   requestOrigin(request);
+  if (!evaluationSettlementsEnabled()) throw new ApiError(403, 'Public sync is unavailable until partner-evidence issuance is implemented');
   const { envelope, signature } = parseSyncSubmission(await readSubmission(request));
   await connectDB();
   await Promise.all([prepareAuditLedger(), SyncBatch.init(), Device.init(), User.init(), Transaction.init(), Notification.init()]);
@@ -67,13 +69,15 @@ export const POST = apiRoute('/api/sync', async request => {
       }
       return existing.result;
     }
+    if (!(await User.exists({ _id: device.userId, ...ownerAccountQuery() }).session(session))) {
+      throw new ApiError(401, 'Device owner is not eligible for sync');
+    }
     // Exact committed retries remain valid after their original freshness window expires.
     validateSyncFreshness(envelope);
     const nonces = [envelope.nonce, ...envelope.events.map((event) => event.nonce)];
     if (await AuditLedger.exists({ nonce: { $in: nonces } }).session(session)) {
       throw new ApiError(409, 'Replay or partial batch overlap detected');
     }
-    if (!(await User.exists({ _id: device.userId }).session(session))) throw new ApiError(401, 'Device owner no longer exists');
     await recordAuditEntry({ deviceId: envelope.deviceId, nonce: envelope.nonce,
       timestamp: envelope.timestamp, eventType: 'sync_batch', payload: envelope, signature, enforceWindow: false }, session);
     const results: { nonce: string; type: string; status: string; sequence: number; hash: string; coinsAwarded?: number }[] = [];
@@ -115,21 +119,12 @@ export const POST = apiRoute('/api/sync', async request => {
 
 export const GET = apiRoute('/api/sync', async request => {
   const user = await requireUser(request);
-  if (user.isAdmin && [...request.nextUrl.searchParams.keys()].length > 0) {
-    throw new ApiError(400, 'Operator ledger review does not support event-level filters');
-  }
-  const deviceId = request.nextUrl.searchParams.get('deviceId');
-  const query: { deviceId?: string | { $in: string[] } } = {};
-  if (deviceId) {
-    objectId(deviceId);
-    const device = await Device.findOne({ _id: deviceId, ...(!user.isAdmin ? { userId: user._id } : {}) });
-    if (!device) throw new ApiError(404, 'Device not found');
-    query.deviceId = deviceId;
-  } else if (!user.isAdmin) {
-    const devices = await Device.find({ userId: user._id }).select('_id');
-    query.deviceId = { $in: devices.map((device) => String(device._id)) };
-  }
-  if (user.isAdmin) {
+  const roles = rolesForUser(user);
+  if (roles.includes('ledger_auditor')) {
+    await requireAnyRole(request, ['ledger_auditor']);
+    if ([...request.nextUrl.searchParams.keys()].length > 0) {
+      throw new ApiError(400, 'Operator ledger review does not support event-level filters');
+    }
     let ledgerIntegrity: { status: 'empty' | 'valid' | 'invalid' | 'unknown'; valid: boolean | null; verifiedCount: number | null; error?: string; brokenSequence?: number };
     try {
       const result = await verifyLedgerIntegrity();
@@ -138,9 +133,22 @@ export const GET = apiRoute('/api/sync', async request => {
     } catch {
       ledgerIntegrity = { status: 'unknown', valid: null, verifiedCount: null, error: 'Ledger integrity could not be checked.' };
     }
-    return NextResponse.json({ success: true, data: {
-      ledgerIntegrity,
-    } }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ success: true, data: { ledgerIntegrity } }, { headers: { 'Cache-Control': 'no-store' } });
+  }
+  const owner = await requireOwner(request);
+  if ([...request.nextUrl.searchParams.keys()].some((key) => !['deviceId', 'before', 'limit'].includes(key))) {
+    throw new ApiError(400, 'Operator ledger review does not support event-level filters');
+  }
+  const deviceId = request.nextUrl.searchParams.get('deviceId');
+  const query: { deviceId?: string | { $in: string[] } } = {};
+  if (deviceId) {
+    objectId(deviceId);
+    const device = await Device.findOne({ _id: deviceId, userId: owner._id });
+    if (!device) throw new ApiError(404, 'Device not found');
+    query.deviceId = deviceId;
+  } else {
+    const devices = await Device.find({ userId: owner._id }).select('_id');
+    query.deviceId = { $in: devices.map((device) => String(device._id)) };
   }
   const entries = await AuditLedger.find(query).sort({ sequence: -1 }).limit(50);
   return NextResponse.json({ success: true, data: {

@@ -7,6 +7,15 @@ import { isDeviceCredit, type IDevice } from '@/models/Device';
 import { ApiError, objectId, requestOrigin } from '@/lib/http';
 import { limitAuth } from '@/lib/auth-limits';
 import { hashPassword, verifyPassword } from '@/lib/password';
+import {
+  accountAccessState,
+  accountCanUseValueFlows,
+  accountIsBlocked,
+  accessMode,
+  hasOperatorRole,
+  rolesForUser,
+  type OperatorRole,
+} from '@/lib/access-policy';
 export const SESSION_COOKIE = 'eco_session';
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -15,20 +24,79 @@ export async function requireUser(request: NextRequest): Promise<IUser> {
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   if (!token || !/^[a-f0-9]{64}$/.test(token)) throw new ApiError(401, 'Authentication required');
   await connectDB();
-  const session = await Session.findOne({ tokenHash: digest(token), expiresAt: { $gt: new Date() } });
+  const session = await Session.findOne({ tokenHash: digest(token), expiresAt: { $gt: new Date() } }).select('+mfaVerifiedAt');
   const user = session && await User.findById(session.userId).select('+recoveryCodeHash');
-  if (!session || !user || user.sessionVersion !== session.sessionVersion) throw new ApiError(401, 'Authentication required');
+  if (!session || !user || user.sessionVersion !== session.sessionVersion || accountIsBlocked(user)) {
+    throw new ApiError(401, 'Authentication required');
+  }
+  if (accessMode() === 'public_pilot' && hasOperatorRole(user)
+      && (!(session.mfaVerifiedAt instanceof Date)
+        || Date.now() - session.mfaVerifiedAt.getTime() < 0
+        || Date.now() - session.mfaVerifiedAt.getTime() > 12 * 60 * 60 * 1000)) {
+    throw new ApiError(403, 'Recent administrator MFA is required');
+  }
   return user;
+}
+export async function requireRole(request: NextRequest, role: OperatorRole): Promise<IUser> {
+  const user = await requireUser(request);
+  if (!rolesForUser(user).includes(role)) {
+    throw new ApiError(403, 'This operator role is not authorized');
+  }
+  await requireCurrentOperatorSession(request, user);
+  return user;
+}
+export async function requireAnyRole(request: NextRequest, allowed: readonly OperatorRole[]): Promise<IUser> {
+  const user = await requireUser(request);
+  if (!rolesForUser(user).some((role) => allowed.includes(role))) {
+    throw new ApiError(403, 'This operator role is not authorized');
+  }
+  await requireCurrentOperatorSession(request, user);
+  return user;
+}
+async function requireCurrentOperatorSession(request: NextRequest, user: IUser): Promise<void> {
+  const sessionToken = request.cookies.get(SESSION_COOKIE)?.value;
+  if (!sessionToken) throw new ApiError(401, 'Authentication required');
+  const session = await Session.findOne({
+    tokenHash: digest(sessionToken),
+    expiresAt: { $gt: new Date() },
+  }).select('+mfaVerifiedAt');
+  if (!session || session.sessionVersion !== user.sessionVersion || String(session.userId) !== String(user._id)) {
+    throw new ApiError(401, 'Authentication required');
+  }
+  if (accessMode() === 'public_pilot' && (!(session.mfaVerifiedAt instanceof Date)
+      || Date.now() - session.mfaVerifiedAt.getTime() < 0
+      || Date.now() - session.mfaVerifiedAt.getTime() > 12 * 60 * 60 * 1000)) {
+    throw new ApiError(403, 'Recent administrator MFA is required');
+  }
+}
+export async function requireOwner(request: NextRequest): Promise<IUser> {
+  const user = await requireUser(request);
+  if (hasOperatorRole(user)) throw new ApiError(403, 'Owner access required');
+  return user;
+}
+export async function requireValueFlowOwner(request: NextRequest): Promise<IUser> {
+  const user = await requireOwner(request);
+  if (!accountCanUseValueFlows(user)) throw new ApiError(403, 'Value-bearing features are unavailable for this account in the current pilot');
+  return user;
+}
+export async function requireAccessAdministrator(request: NextRequest): Promise<IUser> {
+  return requireRole(request, 'access_administrator');
 }
 export async function requireAdmin(request: NextRequest): Promise<IUser> {
-  const user = await requireUser(request);
-  if (!user.isAdmin) throw new ApiError(403, 'Administrator required');
-  return user;
+  // Compatibility for old private-evaluation callers only. Public routes must use requireRole.
+  if (accessMode() === 'public_pilot') throw new ApiError(403, 'An explicit operator role is required');
+  return requireAnyRole(request, ['catalog_operator', 'retirement_operator', 'ledger_auditor']);
 }
 export function publicUser(user: IUser) {
+  const roles = rolesForUser(user);
+  const operator = roles.length > 0;
   return { _id: String(user._id), name: user.name, email: user.email, avatar: user.avatar,
-    workspace: user.isAdmin ? 'operator' as const : 'account' as const,
-    recovery: user.isAdmin ? 'unavailable' : user.recoveryCodeHash ? 'enabled' : 'off',
+    workspace: operator ? 'operator' as const : 'account' as const,
+    roles,
+    accessState: accountAccessState(user),
+    emailVerifiedAt: user.emailVerifiedAt ?? null,
+    canUseValueFlows: accountCanUseValueFlows(user),
+    recovery: operator ? 'unavailable' : user.recoveryCodeHash ? 'enabled' : 'off',
     totalEcoCoins: user.totalEcoCoins, devicesOwned: user.devicesOwned,
     devicesRecycled: user.devicesRecycled, co2Saved: user.co2Saved,
     createdAt: user.createdAt, updatedAt: user.updatedAt };
@@ -64,10 +132,14 @@ export async function confirmPassword(owner: IUser, password: unknown) {
 }
 export async function issueSession(user: IUser, response: NextResponse): Promise<void> {
   await connectDB();
+  if (accountIsBlocked(user)) throw new ApiError(403, 'Account access is unavailable');
+  if (accessMode() === 'public_pilot' && hasOperatorRole(user)) {
+    throw new ApiError(403, 'Administrator MFA enrollment is required before operator sign-in');
+  }
   const token = randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000);
   // Use the version that was authenticated, even if another login or reset has since finished.
-  await Session.create({ userId: user._id, sessionVersion: user.sessionVersion, tokenHash: digest(token), expiresAt });
+  await Session.create({ userId: user._id, sessionVersion: user.sessionVersion, tokenHash: digest(token), expiresAt, mfaVerifiedAt: null });
   response.cookies.set(SESSION_COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', maxAge: SESSION_TTL_SECONDS, expires: expiresAt });
   response.headers.set('Cache-Control', 'no-store');
 }
