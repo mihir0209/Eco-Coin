@@ -110,21 +110,21 @@ Status is deliberately distinct from priority. A document or passing test does n
 
 | ID | Priority / state | Evidence and consequence | Exit criterion / accountable role |
 | --- | --- | --- | --- |
-| F01 | P0 / business decision required | Self-reports and signed device events can award recycling points without a recycler | Product owner selects evidence, recycler identity, review and dispute policy and funding before valuable rewards |
-| F02 | P0 / business decision required | The receipt records the points spent. The app has no delivery service. | Catalog operator defines funded offers, stock, delivery, expiry, disputes and compensating refunds and tests fulfillment before real offers |
-| F03 | P0 / public policy open | Shared limits and owner recovery passed local two-instance acceptance | Operator confirms public registration, ownership verification, recovery, deletion and traffic policy in deployment |
+| F01 | P0 / decision approved; implementation and evidence required | Self-reports and signed device events can award recycling points without a recycler | Implement the approved evidence, recycler identity, review, dispute and funding policy before valuable rewards |
+| F02 | P0 / decision approved; implementation and evidence required | The receipt records the points spent. The app has no delivery service. | Implement funded offers, stock, delivery, expiry, disputes and compensating refunds; test fulfillment before real offers |
+| F03 | P0 / policy approved; implementation and deployment evidence required | Shared limits and owner recovery passed local two-instance acceptance | Implement invitation, ownership verification, recovery, deletion and traffic policy; accept them in deployment |
 | F04 | P0 / broader deployment evidence required | The owner-approved canonical Vercel app uses fresh named Atlas M0 storage, TLS and fresh scoped credentials/origin/signing configuration. Anonymous ingress and live account/device/receipt/recovery flows were exercised on 23 December 2026. | Operator retains exact per-revision acceptance in the private manifest and demonstrates staging isolation before broader use; a provider response alone is not app acceptance |
-| F05 | P0 / recovery evidence required | The disposable cold restore drill passed locally. The new free Atlas M0 reports provider backup disabled. | Database operator establishes a suitable backup, witnesses restoration, measures recovery time and loss window, and verifies obligations and signing keys |
+| F05 | P0 / targets approved; provider recovery evidence required | The disposable cold restore drill passed locally. The new free Atlas M0 reports provider backup disabled. | Establish the approved backup targets and controls, witness restoration, measure recovery time and loss window, and verify obligations and signing keys |
 | F06 | P1 / specification required for public launch | A trusted database operator supplies codes | Product/operator defines issuers, point budgets, code distribution, revocation and audit |
 | F07 | P1 / design required | Historical balances include fractional credits and lack an opening checkpoint | Finance/operator establishes precision, adjustment authorization and reconciliation while preserving source evidence |
 | F08 | P1 / operational integration required | Atlas owner-email alerts are configured for no primary, blocked writes and connection utilization, but delivery is unwitnessed. Incident ownership and privacy retention remain open. | Operator verifies alert delivery and sets on-call contact, data retention/export/deletion/hold policy and incident drills |
-| F09 | P1 / public administrator policy open | One admin role, no MFA or administrator self-recovery | Security defines and tests privilege separation, multi-factor authentication and recovery |
+| F09 | P1 / policy approved; implementation and test required | One admin role, no MFA or administrator self-recovery | Implement and test privilege separation, phishing-resistant multi-factor authentication and administrator recovery |
 | F10 | Complete / hosted execution passed | [Hosted core release gates](https://github.com/mihir0209/Eco-Coin/actions/runs/51268829841) passed on the first fresh deployment source, `3a83c41dec95b85df04ece57abf6bb5234fa89cb` | Retain run evidence for the published revision; rerun after material changes |
 | F11 | P1 / operators and partners unresolved | Vercel production hosting accepted; database operator, DNS ownership and fulfillment partners unspecified | Owner identifies operators, remaining providers and any required communications service |
 | F12 | P1 / physical-phone acceptance open | Local Chromium covers response loss, reload, account switching and password reset. The deployed HTTPS HTTP exercise preserved the original receipt across retries and account recovery. | Complete per-revision deployed acceptance and exercise real phone cameras; HTTP and simulated-camera checks are not physical-phone evidence |
 | F13 | P1 / operator reconciliation required | New fractional buy refunds stop before any write. Existing journals stay retrievable. | Finance/operator reviews affected orders and agrees on treatment of fractions with beneficiaries |
 
-The proposed defaults and accountable decision owners for F01–F09 and related launch prerequisites are in [Public launch decisions](PUBLIC-LAUNCH-DECISIONS.md). They remain proposals until the responsible owners approve them.
+The approved defaults and accountable decision owners for F01–F09 and related launch prerequisites are in [Public launch decisions](PUBLIC-LAUNCH-DECISIONS.md). Approval closes the decision step; implementation and external evidence gates remain open.
 
 ## Implementation readiness
 
@@ -132,7 +132,7 @@ The [local release procedure](OPERATIONS.md#reproducible-local-gates) runs the f
 
 `npm run ops:ingress` adds credential-free checks through the deployed HTTPS origin. It rejects provider redirects rather than counting them as app acceptance. Its anonymous requests do not establish database readiness or replace signed-in acceptance, a provider restore or physical-phone checks.
 
-Before implementing public point issuance, recycling verification or fulfillment, resolve F01/F02/F06/F07, translate decisions into state transitions and migrations and use independent review to check the specification. Keep the evaluation disclosures until the corresponding external operations exist.
+Before enabling public point issuance, recycling verification or fulfillment, implement the approved F01–F03, F05 and F09 policies, resolve F06/F07, translate them into state transitions and migrations, and use independent review to check the specification. Keep the evaluation disclosures until the corresponding external operations exist.
 
 The repository’s `.agents/resources` and `.agents/skills` point to unavailable Linux paths in this checkout. Independent reviews covered the decisions below. The referenced EGM document templates were unavailable.
 
