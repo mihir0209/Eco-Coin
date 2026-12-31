@@ -10,6 +10,10 @@ import { hashPassword, verifyPassword } from '@/lib/password';
 import {
   accountAccessState,
   accountCanUseValueFlows,
+  accountCanRedeemOffers,
+  accountCanReportRecycling,
+  accountCanRegisterDevices,
+  privacyPolicyAccepted,
   accountIsBlocked,
   accessMode,
   hasOperatorRole,
@@ -79,6 +83,23 @@ export async function requireValueFlowOwner(request: NextRequest): Promise<IUser
   if (!accountCanUseValueFlows(user)) throw new ApiError(403, 'Value-bearing features are unavailable for this account in the current pilot');
   return user;
 }
+export async function requirePendingMfaUser(request: NextRequest): Promise<IUser> {
+  requestOrigin(request);
+  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  if (!token || !/^[a-f0-9]{64}$/.test(token)) throw new ApiError(401, 'Authentication required');
+  await connectDB();
+  const session = await Session.findOne({ tokenHash: digest(token), expiresAt: { $gt: new Date() } }).select('+mfaVerifiedAt');
+  const user = session && await User.findById(session.userId).select('+recoveryCodeHash');
+  if (!session || !user || session.mfaVerifiedAt || user.sessionVersion !== session.sessionVersion || !hasOperatorRole(user) || accountIsBlocked(user)) {
+    throw new ApiError(401, 'Authentication required');
+  }
+  return user;
+}
+export async function requireOfferOwner(request: NextRequest): Promise<IUser> {
+  const user = await requireOwner(request);
+  if (!accountCanRedeemOffers(user)) throw new ApiError(403, 'Offer redemption is unavailable for this account in the current pilot');
+  return user;
+}
 export async function requireAccessAdministrator(request: NextRequest): Promise<IUser> {
   return requireRole(request, 'access_administrator');
 }
@@ -96,15 +117,20 @@ export function publicUser(user: IUser) {
     accessState: accountAccessState(user),
     emailVerifiedAt: user.emailVerifiedAt ?? null,
     canUseValueFlows: accountCanUseValueFlows(user),
+    canRedeemOffers: accountCanRedeemOffers(user),
+    canReportRecycling: accountCanReportRecycling(user),
+    canRegisterDevices: accountCanRegisterDevices(user),
+    privacyPolicyAccepted: privacyPolicyAccepted(user),
     recovery: operator ? 'unavailable' : user.recoveryCodeHash ? 'enabled' : 'off',
-    totalEcoCoins: user.totalEcoCoins, devicesOwned: user.devicesOwned,
+    totalEcoCoins: accessMode() === 'public_pilot' ? user.publicEcoCoins ?? 0 : user.totalEcoCoins,
+    devicesOwned: user.devicesOwned,
     devicesRecycled: user.devicesRecycled, co2Saved: user.co2Saved,
     createdAt: user.createdAt, updatedAt: user.updatedAt };
 }
 export function publicDevice(device: IDevice) {
   return { _id: String(device._id), userId: String(device.userId), name: device.name, type: device.type,
     health: device.health, eolPrediction: device.eolPrediction,
-    ecoCoins: isDeviceCredit(device.ecoCoins) ? device.ecoCoins : null, status: device.status,
+    ecoCoins: accessMode() === 'public_pilot' ? null : isDeviceCredit(device.ecoCoins) ? device.ecoCoins : null, status: device.status,
     lastCheck: device.lastCheck, measurementsReportedAt: device.measurementsReportedAt,
     batteryHealth: device.batteryHealth, performanceScore: device.performanceScore,
     isRecycled: device.isRecycled, recycledAt: device.recycledAt, createdAt: device.createdAt, updatedAt: device.updatedAt };
@@ -130,17 +156,18 @@ export async function confirmPassword(owner: IUser, password: unknown) {
   const user = await User.findById(owner._id).select('+password +passwordHash');
   if (!user || user.sessionVersion !== owner.sessionVersion || !await verifyUserPassword(user, password)) throw new ApiError(401, 'Check your current password and sign in again if needed.');
 }
-export async function issueSession(user: IUser, response: NextResponse): Promise<void> {
+export async function issueSession(user: IUser, response: NextResponse, options: { allowPendingOperatorMfa?: boolean } = {}): Promise<void> {
   await connectDB();
   if (accountIsBlocked(user)) throw new ApiError(403, 'Account access is unavailable');
-  if (accessMode() === 'public_pilot' && hasOperatorRole(user)) {
+  if (accessMode() === 'public_pilot' && hasOperatorRole(user) && !options.allowPendingOperatorMfa) {
     throw new ApiError(403, 'Administrator MFA enrollment is required before operator sign-in');
   }
   const token = randomBytes(32).toString('hex');
-  const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000);
+  const ttl = options.allowPendingOperatorMfa ? 5 * 60 : SESSION_TTL_SECONDS;
+  const expiresAt = new Date(Date.now() + ttl * 1000);
   // Use the version that was authenticated, even if another login or reset has since finished.
   await Session.create({ userId: user._id, sessionVersion: user.sessionVersion, tokenHash: digest(token), expiresAt, mfaVerifiedAt: null });
-  response.cookies.set(SESSION_COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', maxAge: SESSION_TTL_SECONDS, expires: expiresAt });
+  response.cookies.set(SESSION_COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', maxAge: ttl, expires: expiresAt });
   response.headers.set('Cache-Control', 'no-store');
 }
 export async function revokeSession(request: NextRequest, response: NextResponse): Promise<void> {

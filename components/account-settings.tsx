@@ -10,6 +10,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { authApi, type AccountAction } from "@/lib/api"
 import type { User } from "@/lib/types"
+import Link from "next/link"
+import { PRIVACY_POLICY_VERSION } from "@/lib/privacy-policy"
 
 export function AccountSettings({ user, onRecoveryChange }: {
   user: User
@@ -26,6 +28,8 @@ export function AccountSettings({ user, onRecoveryChange }: {
     "create-code": enabled ? "Replace recovery code" : "Create recovery code",
     "remove-code": "Remove recovery code",
     "sign-out-all": "Sign out everywhere",
+    "delete-account": "Request account deletion",
+    "accept-privacy": "Accept current privacy policy",
   }
 
   function choose(next: AccountAction | null) {
@@ -40,6 +44,17 @@ export function AccountSettings({ user, onRecoveryChange }: {
     const password = String(new FormData(event.currentTarget).get("password"))
     setBusy(true)
     setError("")
+    if (action === "delete-account") {
+      try {
+        const response = await fetch("/api/auth/privacy/delete", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }) })
+        const payload = await response.json()
+        if (!response.ok) throw new Error(payload.error || "Deletion request could not be created.")
+        router.replace("/login?deletion=requested")
+        return
+      } catch (cause) { setError(cause instanceof Error ? cause.message : "Deletion request could not be created.") }
+      setBusy(false)
+      return
+    }
     const response = await authApi.account(action, user._id, password)
     if (!response.success || (action === "create-code" && !response.data?.code)) {
       setError(response.error || "Couldn’t confirm the change. Reload your account to check.")
@@ -86,7 +101,7 @@ export function AccountSettings({ user, onRecoveryChange }: {
         ) : action ? (
           <form className="space-y-4" onSubmit={submit} aria-busy={busy}>
             <p>{action === "sign-out-all" ? "You’ll need to sign in again on every device, including this one." :
-              action === "remove-code" ? "Your saved code will stop working. You’ll need your password to sign in." :
+              action === "remove-code" ? "Your saved code will stop working. You’ll need your password to sign in." : action === "delete-account" ? "This requests account deletion and signs you out. Retained ledger, evidence, fulfillment and audit records remain under the retention policy." :
               enabled ? "Your old code will stop working immediately. Save the new code before closing this window." : "You’ll get a single-use code to save in case you forget your password."}</p>
             <div className="space-y-2">
               <Label htmlFor="current-password">Current password</Label>
@@ -110,6 +125,35 @@ export function AccountSettings({ user, onRecoveryChange }: {
               <Button className="h-11" variant="outline" disabled={busy} onClick={signOut}><LogOut aria-hidden />{busy ? "Signing out…" : "Sign out"}</Button>
               <Button className="h-11" variant="link" disabled={busy} onClick={() => choose("sign-out-all")}>{labels["sign-out-all"]}</Button>
             </div>
+            <Button className="h-11 w-full" variant="outline" disabled={busy} onClick={() => choose("delete-account")}>Request account deletion</Button>
+            <Button className="h-11 w-full" variant="outline" disabled={busy} onClick={async () => {
+              setBusy(true); setError("")
+              try {
+                const response = await fetch("/api/auth/privacy/export", { method: "POST", headers: { "Content-Type": "application/json" } })
+                const payload = await response.json()
+                if (!response.ok) throw new Error(payload.error || "Export could not be created.")
+                const blob = new Blob([JSON.stringify(payload.data.data, null, 2)], { type: "application/json" })
+                const url = URL.createObjectURL(blob)
+                const anchor = document.createElement("a")
+                anchor.href = url
+                anchor.download = "eco-coin-data-export.json"
+                anchor.click()
+                URL.revokeObjectURL(url)
+              } catch (cause) { setError(cause instanceof Error ? cause.message : "Export could not be created.") }
+              finally { setBusy(false) }
+            }}>Download account export</Button>
+            <Link className="account-text-link mt-2 inline-block" href="/privacy">Privacy and retention policy</Link>
+            {!user.privacyPolicyAccepted && <section className="space-y-2 border-b pb-4">
+              <h3 className="font-semibold">Privacy policy acceptance</h3>
+              <p className="text-muted-foreground">Accept version {PRIVACY_POLICY_VERSION} to use public value-bearing features.</p>
+              <Button className="h-11 w-full" variant="outline" disabled={busy} onClick={async () => {
+                setBusy(true); setError("")
+                const response = await authApi.acceptPrivacy(user._id, PRIVACY_POLICY_VERSION)
+                if (response.success) window.location.reload()
+                else setError(response.error || "Policy acceptance could not be saved.")
+                setBusy(false)
+              }}>{labels["accept-privacy"]}</Button>
+            </section>}
             {error && <p role="alert" className="text-destructive">{error}</p>}
           </div>
         )}

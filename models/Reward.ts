@@ -1,4 +1,4 @@
-import { Schema, model, models, Document, type Model } from 'mongoose';
+import mongoose, { Schema, model, models, Document, type Model } from 'mongoose';
 import { isRewardCost } from '@/lib/reward-cost';
 
 export { isRewardCost };
@@ -9,7 +9,16 @@ export interface IReward extends Document {
   costInCoins: number;
   category: 'discount' | 'environmental' | 'donation' | 'other';
   isActive: boolean;
+  lifecycleState: 'draft' | 'funded' | 'active' | 'redeemed' | 'fulfilled' | 'failed' | 'cancelled' | 'expired';
+  fundingId?: mongoose.Types.ObjectId | null;
+  fulfillerPartnerId?: mongoose.Types.ObjectId | null;
+  fulfillerName?: string | null;
+  eligibilityTerms?: string | null;
+  supportRoute?: string | null;
+  refundPolicyVersion?: string | null;
+  expiresAt?: Date | null;
   imageUrl?: string;
+  createdBy?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -40,9 +49,23 @@ const RewardSchema = new Schema<IReward>(
       type: Boolean,
       default: true,
     },
+    lifecycleState: {
+      type: String,
+      enum: ['draft', 'funded', 'active', 'redeemed', 'fulfilled', 'failed', 'cancelled', 'expired'],
+      default: 'active',
+      index: true,
+    },
+    fundingId: { type: Schema.Types.ObjectId, ref: 'OfferFunding', default: null, index: true },
+    fulfillerPartnerId: { type: Schema.Types.ObjectId, ref: 'Partner', default: null, index: true },
+    fulfillerName: { type: String, maxlength: 200, default: null },
+    eligibilityTerms: { type: String, maxlength: 2000, default: null },
+    supportRoute: { type: String, maxlength: 500, default: null },
+    refundPolicyVersion: { type: String, maxlength: 80, default: null },
+    expiresAt: { type: Date, default: null, index: true },
     imageUrl: {
       type: String,
     },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   },
   {
     timestamps: true,

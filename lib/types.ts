@@ -9,7 +9,8 @@ export const sessionUserSchema = z.object({
   workspace: z.enum(['account', 'operator']),
   roles: z.array(z.enum(['catalog_operator', 'retirement_operator', 'ledger_auditor', 'access_administrator'])),
   accessState: z.enum(['invited', 'registered_unverified', 'verified', 'suspended', 'deletion_pending', 'deleted']),
-  emailVerifiedAt: timestamp.nullable().optional(), canUseValueFlows: z.boolean(),
+  emailVerifiedAt: timestamp.nullable().optional(), canUseValueFlows: z.boolean(), canRedeemOffers: z.boolean().optional(), privacyPolicyAccepted: z.boolean().optional(),
+  mfaRequired: z.boolean().optional(), mfaEnrolled: z.boolean().optional(), canReportRecycling: z.boolean().optional(), canRegisterDevices: z.boolean().optional(),
   recovery: z.enum(['off', 'enabled', 'unavailable']),
   totalEcoCoins: z.number().finite().optional(), devicesOwned: z.number().int().nonnegative().optional(),
   devicesRecycled: z.number().int().nonnegative().optional(), co2Saved: z.number().finite().optional(), ...timestamps,
@@ -35,14 +36,24 @@ export const notificationSchema = z.object({
 });
 export type Notification = z.infer<typeof notificationSchema>;
 export const transactionSchema = z.object({
-  _id: id, userId: id, type: z.enum(['earn', 'redeem', 'recycle']), amount: z.number().finite(),
+  _id: id, userId: id, type: z.enum(['earn', 'redeem', 'recycle', 'refund', 'adjustment']), amount: z.number().finite(),
   description: z.string(), deviceId: id.optional(), rewardId: id.optional(), timestamp, ...timestamps,
   receiptHash: z.string().optional(), status: z.enum(['settled', 'pending', 'failed']).optional(),
+  source: z.enum(['private_evaluation', 'owner_report', 'partner_evidence', 'funded_offer', 'fulfillment_refund', 'operator_adjustment', 'evidence_dispute']).optional(),
 });
 export type Transaction = z.infer<typeof transactionSchema>;
+export const fulfillmentSchema = z.object({
+  _id: id, transactionId: id, rewardId: id, status: z.enum(['redeemed', 'fulfilled', 'failed', 'refund_pending', 'refunded', 'disputed']),
+  fulfillerName: z.string(), deliveryReference: z.string().nullable().optional(), supportRoute: z.string().nullable().optional(),
+  failureReason: z.string().nullable().optional(), disputeReason: z.string().nullable().optional(), createdAt: timestamp.optional(), fulfilledAt: timestamp.nullable().optional(),
+});
+export type Fulfillment = z.infer<typeof fulfillmentSchema>;
 export const rewardSchema = z.object({
   _id: id, title: z.string(), description: z.string(), costInCoins: z.number().finite().nonnegative(),
   category: z.enum(['discount', 'environmental', 'donation', 'other']), isActive: z.boolean(),
+  lifecycleState: z.enum(['draft', 'funded', 'active', 'redeemed', 'fulfilled', 'failed', 'cancelled', 'expired']).optional(),
+  fundingId: id.nullable().optional(), fulfillerPartnerId: id.nullable().optional(), fulfillerName: z.string().nullable().optional(),
+  eligibilityTerms: z.string().nullable().optional(), supportRoute: z.string().nullable().optional(), refundPolicyVersion: z.string().nullable().optional(), expiresAt: timestamp.nullable().optional(),
   imageUrl: z.string().optional(), ...timestamps,
 });
 export type Reward = z.infer<typeof rewardSchema>;

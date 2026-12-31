@@ -8,10 +8,14 @@ class CommandError extends Error {}
 
 async function main() {
   const uri = requireNamedDatabase(process.env.MONGODB_URI);
-  const [emailInput, role, action, actorInput, note] = process.argv.slice(2);
+  const [emailInput, role, action, actorInput, note, grantAction, grantTarget] = process.argv.slice(2);
   const email = emailInput?.trim().toLowerCase();
   const actorEmail = actorInput?.trim().toLowerCase();
-  if (!email || !actorEmail || process.argv.length !== 7 || !roles.has(role) || !['grant', 'revoke'].includes(action) || !note?.trim() || note.length > 500) {
+  const mfaBootstrap = role === 'mfa-bootstrap' && action === 'grant' && grantAction === '--bootstrap-mfa' && grantTarget?.trim().toLowerCase() === email;
+  if (mfaBootstrap) {
+    if (process.env.ECOCOIN_ACCESS_MODE === 'public_pilot') throw new CommandError('MFA bootstrap is allowed only while access mode is private_evaluation');
+    if (!email || !actorEmail || process.argv.length !== 9 || !note?.trim() || note.length > 500) throw new CommandError('MFA bootstrap requires target email, distinct offline reviewer email, and a review reference');
+  } else if (!email || !actorEmail || process.argv.length !== 7 || !roles.has(role) || !['grant', 'revoke'].includes(action) || !note?.trim() || note.length > 500) {
     throw new CommandError('Run: npm run access:role -- <target-email> <role> <grant|revoke> <actor-email> <review-reference>');
   }
   try {
@@ -21,6 +25,42 @@ async function main() {
     const actor = await db.collection('users').findOne({ email: actorEmail });
     if (!user) throw new CommandError('Existing account not found');
     if (!actor || String(actor._id) === String(user._id)) throw new CommandError('A distinct reviewed access administrator actor is required');
+    if (mfaBootstrap) {
+      if (role !== 'mfa-bootstrap' || action !== 'grant' || process.env.ECOCOIN_ACCESS_MODE === 'public_pilot') throw new CommandError('MFA bootstrap is private-evaluation-only');
+      if (actor.roleGrantSource !== 'reviewed' || !actor.roles?.includes('access_administrator') || actor.accessState !== 'verified' || !(actor.emailVerifiedAt instanceof Date)) {
+        throw new CommandError('Bootstrap reviewer must already be a reviewed, verified access administrator');
+      }
+      if (user.roleGrantSource !== 'reviewed' || !user.roles?.some((currentRole) => roles.has(currentRole)) || user.accessState !== 'verified' || !(user.emailVerifiedAt instanceof Date)) {
+        throw new CommandError('MFA bootstrap target must be a reviewed, verified operator account');
+      }
+      let enrollmentToken;
+      await mongoose.connection.transaction(async session => {
+        const marker = await db.collection('schema_migrations').findOne({ _id: 'operator-mfa-offline-bootstrap-v1', targetUserId: user._id }, { session });
+        if (marker) throw new CommandError('The offline MFA bootstrap was already consumed for this operator');
+        if (await db.collection('mfaenrollmentgrants').countDocuments({ userId: user._id, consumedAt: null, expiresAt: { $gt: new Date() } }, { session })) {
+          throw new CommandError('Operator already has an active MFA enrollment grant');
+        }
+        const active = await db.collection('webauthncredentials').countDocuments({ userId: user._id, revokedAt: null }, { session });
+        if (active > 0) throw new CommandError('An operator with an existing passkey must use the two-person MFA recovery route');
+        enrollmentToken = crypto.randomBytes(32).toString('hex');
+        await db.collection('mfaenrollmentgrants').insertOne({
+          userId: user._id, tokenHash: crypto.createHash('sha256').update(enrollmentToken).digest('hex'), createdBy: actor._id,
+          reason: note.trim(), expiresAt: new Date(Date.now() + 15 * 60 * 1000), consumedAt: null,
+          createdAt: new Date(), updatedAt: new Date(),
+        }, { session });
+        await db.collection('schema_migrations').insertOne({
+          _id: 'operator-mfa-offline-bootstrap-v1', targetUserId: user._id, actorUserId: actor._id,
+          requestId: crypto.randomUUID(), reference: note.trim(), completedAt: new Date(),
+        }, { session });
+        const audit = await db.collection('operationalaudits').insertOne({
+          actorUserId: actor._id, action: 'mfa_offline_bootstrap_grant_issued', targetType: 'User', targetId: String(user._id),
+          requestId: crypto.randomUUID(), metadata: { reference: note.trim() }, occurredAt: new Date(), createdAt: new Date(), updatedAt: new Date(),
+        }, { session });
+        if (!audit.acknowledged) throw new CommandError('MFA bootstrap audit was not recorded');
+      });
+      console.log(`One-time MFA enrollment grant for ${email}: ${enrollmentToken}`);
+      return;
+    }
     const requestId = crypto.randomUUID();
     await mongoose.connection.transaction(async (session) => {
       const reviewedActor = actor.roleGrantSource === 'reviewed'

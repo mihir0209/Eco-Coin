@@ -8,7 +8,10 @@ import User from '@/models/User';
 import Reward, { isRewardCost } from '@/models/Reward';
 import Transaction, { ITransaction } from '@/models/Transaction';
 import Notification from '@/models/Notification';
-import { evaluationSettlementsEnabled, ownerAccountQuery } from '@/lib/access-policy';
+import { evaluationSettlementsEnabled, fundedFulfillmentEnabled, ownerAccountQuery, publicRedemptionEnabled, accessMode, unfrozenPublicPointOwnerQuery, pilotFulfillerId } from '@/lib/access-policy';
+import Fulfillment from '@/models/Fulfillment';
+import RecyclingEvidence from '@/models/RecyclingEvidence';
+import OfferFunding from '@/models/OfferFunding';
 
 interface RedemptionResult {
   transactionId: string; reward: unknown; coinsDeducted: number; newBalance: number;
@@ -77,8 +80,14 @@ export async function recycleDevice(deviceId: string, userId: string, session: C
     throw new ApiError(exists ? 403 : 404, exists ? 'Account is not eligible for value-bearing activity' : 'Account not found');
   }
   await Transaction.create([{
-    userId, type: 'recycle', amount: coinsAwarded, description: `Recycled ${device.name}`, deviceId,
+      userId, type: 'recycle', amount: coinsAwarded, description: `Recycled ${device.name}`, deviceId,
+      source: 'private_evaluation',
+    }], { session });
+  const [evidence] = await RecyclingEvidence.create([{
+    deviceId, ownerId: userId, source: 'owner', status: 'owner_reported', policyVersion: 'owner-report-v1',
+    evidenceMetadata: { settlement: 'private_evaluation' },
   }], { session });
+  await Device.updateOne({ _id: deviceId, userId, recyclingEvidenceId: null }, { $set: { recyclingEvidenceId: evidence._id } }, { session });
   await Notification.updateMany({ deviceId, userId, isRead: false }, { $set: { isRead: true } }, { session });
   return { device, coinsAwarded, newBalance: user.totalEcoCoins, co2Saved };
 }
@@ -96,7 +105,6 @@ function priorRedemption(transaction: Pick<ITransaction, 'rewardId' | 'status' |
 }
 
 export async function redeemReward(rewardId: string, userId: string, idempotencyKey: string, expectedCost?: unknown): Promise<RedemptionResult> {
-  if (!evaluationSettlementsEnabled()) throw new ApiError(403, 'Offer redemption is unavailable until funded fulfillment is implemented');
   rewardId = objectId(rewardId).toLowerCase();
   userId = objectId(userId).toLowerCase();
   if (typeof idempotencyKey !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(idempotencyKey)) {
@@ -108,6 +116,7 @@ export async function redeemReward(rewardId: string, userId: string, idempotency
     return await mongoose.connection.transaction(async (session) => {
       const existing = await Transaction.findOne({ userId, type: 'redeem', idempotencyKey }).session(session);
       if (existing) return priorRedemption(existing, rewardId);
+      if (!publicRedemptionEnabled()) throw new ApiError(403, 'Offer redemption is unavailable until funded fulfillment is approved');
       // Older browser intents have no saved price. Explicit null only looks up a receipt.
       if (expectedCost === null) throw new ApiError(412, 'No receipt was found. Review the current price before redeeming.');
       if (expectedCost !== undefined && !isRewardCost(expectedCost)) throw new ApiError(400, 'Invalid expected price');
@@ -115,28 +124,52 @@ export async function redeemReward(rewardId: string, userId: string, idempotency
       if (!receiptSecret || Buffer.byteLength(receiptSecret) < 32) throw new ApiError(503, 'Settlement signing is not configured');
       const reward = await Reward.findById(rewardId).session(session);
       if (!reward) throw new ApiError(404, 'Reward not found');
-      if (!reward.isActive) throw new ApiError(400, 'This reward is no longer active');
+      if (!reward.isActive || (fundedFulfillmentEnabled() && (reward.lifecycleState !== 'active' || !reward.fundingId || !reward.expiresAt || reward.expiresAt.getTime() <= Date.now()))) throw new ApiError(400, 'This reward is no longer active');
       const cost = reward.costInCoins;
       if (!isRewardCost(cost)) throw new ApiError(400, 'Invalid reward cost');
       if (expectedCost !== undefined && expectedCost !== cost) throw new ApiError(412, 'The price changed. No points were deducted. Review the new price before redeeming.');
+      const publicPilot = accessMode() === 'public_pilot';
+      const balanceField = publicPilot ? 'publicEcoCoins' : 'totalEcoCoins';
+      const balanceQuery = publicPilot ? unfrozenPublicPointOwnerQuery() : ownerAccountQuery();
       const user = await User.findOneAndUpdate(
-        { _id: userId, ...ownerAccountQuery(), totalEcoCoins: { $gte: cost } }, { $inc: { totalEcoCoins: -cost } }, { returnDocument: 'after', session }
+        { _id: userId, ...balanceQuery, [balanceField]: { $gte: cost } },
+        { $inc: { [balanceField]: -cost } }, { returnDocument: 'after', session },
       );
       if (!user) {
-        const exists = await User.exists({ _id: userId, ...ownerAccountQuery() }).session(session);
+        const exists = await User.exists({ _id: userId, ...balanceQuery }).session(session);
         throw new ApiError(exists ? 400 : 403, exists ? 'Insufficient Eco-Coins' : 'Account is not eligible for value-bearing activity');
+      }
+      if (fundedFulfillmentEnabled()) {
+        const funding = await OfferFunding.findOneAndUpdate({ _id: reward.fundingId, rewardId: reward._id, partnerId: pilotFulfillerId(), status: 'reserved', expiresAt: { $gt: new Date() }, $expr: { $lt: ['$consumedAmount', '$reservedAmount'] } }, {
+          $inc: { consumedAmount: 1, outstandingAmount: 1 },
+        }, { returnDocument: 'after', session });
+        if (!funding) throw new ApiError(409, 'Offer funding is exhausted or expired');
+        const partner = await (await import('@/models/Partner')).default.updateOne({ _id: funding.partnerId, reservedOfferUnits: { $gt: 0 } }, { $inc: { reservedOfferUnits: -1, outstandingFulfillmentUnits: 1 } }, { session });
+        if (partner.modifiedCount !== 1) throw new ApiError(409, 'Partner fulfillment capacity is exhausted');
       }
       const settledAt = new Date();
       const transactionId = new mongoose.Types.ObjectId();
       const receiptHash = crypto.createHmac('sha256', receiptSecret)
         .update(JSON.stringify(['eco-coin-redemption-v1', String(transactionId), userId, rewardId, cost,
-          user.totalEcoCoins, settledAt.toISOString(), idempotencyKey])).digest('hex');
+          publicPilot ? user.publicEcoCoins : user.totalEcoCoins, settledAt.toISOString(), idempotencyKey])).digest('hex');
       const result = { transactionId: String(transactionId), reward: reward.toObject(), coinsDeducted: cost,
-        newBalance: user.totalEcoCoins, receiptHash, settledAt: settledAt.toISOString() };
+        newBalance: publicPilot ? user.publicEcoCoins : user.totalEcoCoins, receiptHash, settledAt: settledAt.toISOString() };
       await Transaction.create([{
         _id: transactionId, userId, type: 'redeem', amount: -cost, description: `Redeemed: ${reward.title}`,
-        rewardId, idempotencyKey, receiptHash, status: 'settled', timestamp: settledAt, settlementResult: result,
+        rewardId, idempotencyKey, receiptHash, status: 'settled', timestamp: settledAt, source: fundedFulfillmentEnabled() ? 'funded_offer' : 'private_evaluation', settlementResult: result,
       }], { session });
+      if (fundedFulfillmentEnabled()) {
+        await Fulfillment.create([{
+          transactionId, rewardId, ownerId: userId, fulfillerName: reward.fulfillerName || 'Unnamed fulfiller', fulfillerPartnerId: reward.fulfillerPartnerId || null,
+          status: 'redeemed', supportRoute: reward.supportRoute || null, refundPolicyVersion: reward.refundPolicyVersion || 'unknown',
+          history: [{ status: 'redeemed', at: settledAt }],
+        }], { session });
+        const funding = await OfferFunding.findById(reward.fundingId).session(session);
+        if (funding && funding.consumedAmount >= funding.reservedAmount) {
+          await OfferFunding.updateOne({ _id: funding._id, status: 'reserved' }, { $set: { status: 'consumed' } }, { session });
+          await Reward.updateOne({ _id: reward._id, lifecycleState: 'active' }, { $set: { lifecycleState: 'redeemed', isActive: false } }, { session });
+        }
+      }
       return { ...result, idempotent: false };
     });
   } catch (error) {

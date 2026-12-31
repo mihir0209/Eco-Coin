@@ -10,16 +10,22 @@ export interface IUser extends Document {
   recoveryCodeHash?: string;
   sessionVersion: number;
   roles: OperatorRole[];
-  roleGrantSource?: 'reviewed' | 'legacy_private_evaluation';
+  roleGrantSource?: 'reviewed' | 'legacy_private_evaluation' | 'emergency';
   roleMigrationVersion?: number;
   roleReviewVersion?: number;
+  roleGrantExpiresAt?: Date | null;
   accessState?: AccountAccessState;
   invitationId?: Types.ObjectId | null;
   emailVerifiedAt?: Date | null;
   privacyPolicyVersionAccepted?: string | null;
+  deletionRequestedAt?: Date | null;
+  anonymizedAt?: Date | null;
   isAdmin: boolean;
   avatar?: string;
   totalEcoCoins: number;
+  publicEcoCoins: number;
+  publicPointsDebt: number;
+  publicValueFrozen: boolean;
   devicesOwned: number;
   devicesRecycled: number;
   co2Saved: number;
@@ -51,15 +57,19 @@ const UserSchema = new Schema<IUser>(
       select: false,
     },
     recoveryCodeHash: { type: String, select: false },
+    publicEcoCoins: { type: Number, default: 0, min: 0 },
+    publicPointsDebt: { type: Number, default: 0, min: 0 },
+    publicValueFrozen: { type: Boolean, default: false },
     sessionVersion: { type: Number, default: 0 },
     roles: {
       type: [String],
       enum: OPERATOR_ROLES,
       default: [],
     },
-    roleGrantSource: { type: String, enum: ['reviewed', 'legacy_private_evaluation'], default: undefined },
+    roleGrantSource: { type: String, enum: ['reviewed', 'legacy_private_evaluation', 'emergency'], default: undefined },
     roleMigrationVersion: { type: Number, default: 0, min: 0 },
     roleReviewVersion: { type: Number, default: 0, min: 0 },
+    roleGrantExpiresAt: { type: Date, default: null },
     accessState: {
       type: String,
       enum: ACCOUNT_ACCESS_STATES,
@@ -69,6 +79,8 @@ const UserSchema = new Schema<IUser>(
     invitationId: { type: Schema.Types.ObjectId, ref: 'Invitation', required() { return this.accessState === 'invited'; } },
     emailVerifiedAt: { type: Date, default: null },
     privacyPolicyVersionAccepted: { type: String, default: null, maxlength: 80 },
+    deletionRequestedAt: { type: Date, default: null },
+    anonymizedAt: { type: Date, default: null },
     isAdmin: {
       type: Boolean,
       default: false,

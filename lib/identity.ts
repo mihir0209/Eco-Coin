@@ -7,7 +7,7 @@ import EmailVerification from '@/models/EmailVerification';
 import Invitation from '@/models/Invitation';
 import Session from '@/models/Session';
 import User from '@/models/User';
-import { accessMode } from '@/lib/access-policy';
+import { accessMode, publicLaunchApproved } from '@/lib/access-policy';
 import { hashPassword } from '@/lib/password';
 
 const TOKEN_PATTERN = /^([a-f0-9]{24})\.([a-f0-9]{64})$/;
@@ -197,6 +197,7 @@ export async function registerWithInvitation(input: {
   email: string;
   password: string;
   invitationToken: string;
+  privacyPolicyVersion?: string;
 }): Promise<void> {
   if (!identityMailerConfigured()) throw new ApiError(503, 'Email delivery is not configured');
   const email = input.email.trim().toLowerCase();
@@ -221,6 +222,7 @@ export async function registerWithInvitation(input: {
       $set: {
         name: input.name, passwordHash, roles: [], roleMigrationVersion: 1,
         accessState: 'registered_unverified', emailVerifiedAt: null,
+        privacyPolicyVersionAccepted: input.privacyPolicyVersion || null,
       },
       $unset: { invitationId: 1 },
     }, { returnDocument: 'after', session });
@@ -286,8 +288,8 @@ export async function consumeEmailVerification(token: string): Promise<void> {
 }
 
 export function registrationMode(): 'private_evaluation' | 'invited_public_pilot' | 'disabled' {
-  if (accessMode() === 'private_evaluation') return 'private_evaluation';
-  if (!identityMailerConfigured()) return 'disabled';
+  if (accessMode() === 'private_evaluation') return process.env.ECOCOIN_INVITATION_REGISTRATION === 'disabled' ? 'disabled' : 'private_evaluation';
+  if (!publicLaunchApproved() || !identityMailerConfigured()) return 'disabled';
   return process.env.ECOCOIN_INVITATION_REGISTRATION === 'enabled' ? 'invited_public_pilot' : 'disabled';
 }
 

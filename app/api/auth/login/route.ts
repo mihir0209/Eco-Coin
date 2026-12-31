@@ -4,6 +4,9 @@ import User from '@/models/User';
 import { issueSession, publicUser, verifyUserPassword } from '@/lib/auth';
 import { ApiError, apiRoute, assertSameOrigin, parseBody, text, onlyFields } from '@/lib/http';
 import { accountIsBlocked } from '@/lib/access-policy';
+import { accessMode, hasOperatorRole } from '@/lib/access-policy';
+import WebAuthnCredential from '@/models/WebAuthnCredential';
+import MfaEnrollmentGrant from '@/models/MfaEnrollmentGrant';
 
 export const POST = apiRoute('/api/auth/login', async request => {
   assertSameOrigin(request);
@@ -16,7 +19,11 @@ export const POST = apiRoute('/api/auth/login', async request => {
   if (!user || !await verifyUserPassword(user, body.password) || accountIsBlocked(user)) {
     throw new ApiError(401, 'Invalid email or password');
   }
-  const response = NextResponse.json({ success: true, data: publicUser(user), message: 'Login successful!' });
-  await issueSession(user, response);
+  const operator = hasOperatorRole(user);
+  const mfaEnrolled = operator && await WebAuthnCredential.exists({ userId: user._id, revokedAt: null });
+  const bootstrapGrant = operator && !mfaEnrolled && await MfaEnrollmentGrant.exists({ userId: user._id, consumedAt: null, expiresAt: { $gt: new Date() } });
+  const pendingOperatorMfa = operator && (accessMode() === 'public_pilot' || Boolean(bootstrapGrant));
+  const response = NextResponse.json({ success: true, data: { ...publicUser(user), ...(pendingOperatorMfa ? { mfaRequired: true, mfaEnrolled: Boolean(mfaEnrolled) } : {}) }, message: pendingOperatorMfa ? 'MFA verification is required.' : 'Login successful!' });
+  await issueSession(user, response, { allowPendingOperatorMfa: pendingOperatorMfa });
   return response;
 });

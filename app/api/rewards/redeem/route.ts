@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
-import { requireValueFlowOwner, assertExpectedOwner } from '@/lib/auth';
+import { requireOfferOwner, assertExpectedOwner } from '@/lib/auth';
 import { redeemReward } from '@/lib/settlement';
 import { ApiError, apiRoute, assertSameOrigin, objectId, parseBody, onlyFields } from '@/lib/http';
 export const POST = apiRoute('/api/rewards/redeem', async request => {
   assertSameOrigin(request);
-  const user = await requireValueFlowOwner(request);
+  const user = await requireOfferOwner(request);
   const body = await parseBody(request);
   onlyFields(body, ['rewardId', 'idempotencyKey', 'expectedOwnerId', 'expectedCost']);
   assertExpectedOwner(user, body.expectedOwnerId);

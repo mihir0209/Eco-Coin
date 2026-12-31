@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { sessionUserSchema, deviceSchema, notificationSchema, transactionSchema, rewardSchema, dashboardSchema, retiredResourceSchema, retirementPageSchema, operatorOverviewSchema, type ApiResponse, type PendingRedemption, type Reward } from './types';
+import { sessionUserSchema, deviceSchema, notificationSchema, transactionSchema, rewardSchema, dashboardSchema, retiredResourceSchema, retirementPageSchema, operatorOverviewSchema, fulfillmentSchema, type ApiResponse, type PendingRedemption, type Reward } from './types';
 
 async function fetchAPI<T>(endpoint: string, schema: z.ZodType<T>, options?: RequestInit): Promise<ApiResponse<T>> {
   try {
@@ -25,24 +25,35 @@ async function fetchAPI<T>(endpoint: string, schema: z.ZodType<T>, options?: Req
   }
 }
 
-export type AccountAction = 'create-code' | 'remove-code' | 'sign-out-all';
+export type AccountAction = 'create-code' | 'remove-code' | 'sign-out-all' | 'delete-account' | 'accept-privacy';
 const post = (body: object) => ({ method: 'POST', body: JSON.stringify(body) });
 export const authApi = {
   session: () => fetchAPI('/api/auth/session', sessionUserSchema),
   login: (email: string, password: string) => fetchAPI('/api/auth/login', sessionUserSchema, post({ email, password })),
-  register: (name: string, email: string, password: string, invitationToken?: string) =>
+  register: (name: string, email: string, password: string, invitationToken?: string, privacyPolicyVersion?: string) =>
     fetchAPI('/api/auth/register', z.union([sessionUserSchema, z.object({ registrationPending: z.literal(true) })]),
-      post({ name, email, password, ...(invitationToken ? { invitationToken } : {}) })),
+      post({ name, email, password, ...(invitationToken ? { invitationToken } : {}), ...(privacyPolicyVersion ? { privacyPolicyVersion } : {}) })),
   verifyEmail: (token: string) => fetchAPI('/api/auth/verify-email', z.object({}), post({ token })),
   requestVerification: (email: string) => fetchAPI('/api/auth/verification-request', z.object({}), post({ email })),
+  mfa: {
+    registerOptions: (enrollmentToken: string) => fetchAPI('/api/auth/mfa/register-options', z.unknown(), post({ enrollmentToken })),
+    register: (name: string, response: unknown) => fetchAPI('/api/auth/mfa/register', z.object({ enrolled: z.literal(true) }), post({ name, response })),
+    requestEnrollment: (reason: string) => fetchAPI('/api/auth/mfa/enrollment-request', z.object({ requestId: z.string(), status: z.string(), expiresAt: z.string() }), post({ reason })),
+    authenticateOptions: () => fetchAPI('/api/auth/mfa/authenticate-options', z.unknown(), post({})),
+    authenticate: (response: unknown) => fetchAPI('/api/auth/mfa/authenticate', z.object({ verified: z.literal(true) }), post({ response })),
+  },
+  fulfillment: (id: string) => fetchAPI(`/api/auth/fulfillment?id=${encodeURIComponent(id)}`, fulfillmentSchema),
+  disputeFulfillment: (id: string, expectedOwnerId: string, reason: string) => fetchAPI('/api/auth/fulfillment/dispute', z.object({ fulfillmentId: z.string(), status: z.literal('disputed') }), post({ fulfillmentId: id, expectedOwnerId, reason })),
   recover: (email: string, code: string, password: string) => fetchAPI('/api/auth/recover', z.object({}), post({ email, code, password })),
   account: (action: AccountAction, expectedOwnerId: string, password: string) => fetchAPI('/api/auth/account',
-    z.object({ code: z.string().regex(/^[a-f0-9]{48}$/).optional() }), post({ action, expectedOwnerId, password })),
+    z.object({ code: z.string().regex(/^[a-f0-9]{48}$/).optional(), privacyPolicyAccepted: z.boolean().optional() }), post({ action, expectedOwnerId, password })),
+  acceptPrivacy: (expectedOwnerId: string, version: string) => fetchAPI('/api/auth/account', z.object({ privacyPolicyAccepted: z.literal(true) }), post({ action: 'accept-privacy', expectedOwnerId, privacyPolicyVersion: version, password: '' })),
   logout: () => fetchAPI('/api/auth/logout', z.unknown(), { method: 'POST' }),
 };
 export const deviceApi = {
   register: (code: string, expectedOwnerId: string) => fetchAPI('/api/devices/register', z.object({ device: deviceSchema, coinsAwarded: z.number().finite(), newBalance: z.number().finite() }), post({ code, expectedOwnerId })),
   recycle: (deviceId: string) => fetchAPI('/api/devices/recycle', z.object({ device: deviceSchema, coinsAwarded: z.number().finite(), newBalance: z.number().finite(), co2Saved: z.number().finite() }), post({ deviceId })),
+  reportRecycling: (deviceId: string, idempotencyKey: string) => fetchAPI('/api/devices/report-recycling', z.object({ evidence: z.unknown(), idempotent: z.boolean(), device: deviceSchema }).strict(), post({ deviceId, idempotencyKey })),
 };
 export const notificationApi = {
   unread: () => fetchAPI('/api/notifications?isRead=false', z.array(notificationSchema)),
