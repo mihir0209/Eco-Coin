@@ -4,6 +4,7 @@ import Transaction from '@/models/Transaction';
 import { transactionPage } from '@/lib/history';
 import { requireOwner, publicUser, publicDevice, assertOwnerQuery } from '@/lib/auth';
 import { apiRoute } from '@/lib/http';
+import { accessMode } from '@/lib/access-policy';
 
 export const GET = apiRoute('/api/dashboard', async request => {
   const user = await requireOwner(request);
@@ -13,13 +14,18 @@ export const GET = apiRoute('/api/dashboard', async request => {
   startOfMonth.setHours(0, 0, 0, 0);
   const startOfLastMonth = new Date(startOfMonth);
   startOfLastMonth.setMonth(startOfLastMonth.getMonth() - 1);
+  const earningsSources = accessMode() === 'public_pilot'
+    ? { $or: [{ source: 'partner_evidence', type: 'earn' }, { source: 'evidence_dispute', type: 'adjustment' }] }
+    : { type: { $in: ['earn', 'recycle'] }, amount: { $gt: 0 } };
   const [devices, history, earnings] = await Promise.all([
     Device.find({ userId: user._id }).sort({ createdAt: -1 }),
     transactionPage(user._id, 10),
     Transaction.aggregate([
-      { $match: { userId: user._id, type: { $in: ['earn', 'recycle'] }, amount: { $gt: 0 },
-        $or: [{ status: 'settled' }, { status: { $exists: false } }],
-        description: { $not: /^Legacy disposition: / } } },
+      { $match: { $and: [
+        { userId: user._id }, earningsSources,
+        { $or: [{ status: 'settled' }, { status: { $exists: false } }] },
+        { description: { $not: /^Legacy disposition: / } },
+      ] } },
       { $group: { _id: null, allTime: { $sum: '$amount' },
         thisMonth: { $sum: { $cond: [{ $gte: ['$timestamp', startOfMonth] }, '$amount', 0] } },
         lastMonth: { $sum: { $cond: [{ $and: [{ $gte: ['$timestamp', startOfLastMonth] }, { $lt: ['$timestamp', startOfMonth] }] }, '$amount', 0] } },

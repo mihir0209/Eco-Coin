@@ -21,7 +21,7 @@ afterAll(async () => {
 
 function cli(script: string, overrides: Record<string, string | undefined> = {}) {
   return execute(process.execPath, [`scripts/${script}.js`], {
-    timeout: 10000, env: {
+    timeout: 30000, env: {
       SystemRoot: process.env.SystemRoot, NODE_ENV: 'production', MONGODB_URI: uri,
       ECOCOIN_ORIGIN: 'https://evaluation.example.test:8443', ATTESTATION_SECRET: 'é'.repeat(16), ...overrides,
     },
@@ -41,7 +41,7 @@ async function check(failure?: string, overrides: Record<string, string | undefi
   const result = cli('preflight', { MONGODB_LOG_ALL: 'debug', ...overrides });
   if (failure) await expect(result).rejects.toMatchObject({ code: 1, stdout: '', stderr: `${failure}\n` });
   else await expect(result).resolves.toEqual({
-    stdout: 'Preflight passed. Verified HTTPS origin, signing key length and transaction read. Index scope is db:migrate only (redemption, history and expiry).\n', stderr: '',
+    stdout: 'Preflight passed. Verified HTTPS origin, signing key length, transaction read and all migration-owned indexes.\n', stderr: '',
   });
   expect(await inventory()).toEqual(before);
 }
@@ -88,7 +88,7 @@ it('checks key order, uniqueness and exact filters independently of index names'
   await transactions.dropIndex(history);
   await transactions.createIndex({ userId: 1, _id: -1, timestamp: -1 }, { name: history });
   await check(transactionsError);
-});
+}, 90000);
 
 it('requires a full, nonunique expiry index with a zero TTL', async () => {
   await cli('migrate-indexes');

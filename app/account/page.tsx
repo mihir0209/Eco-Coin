@@ -15,8 +15,8 @@ import {
   ArrowRight, Bell, CheckCircle, Coins, Cpu, Laptop, Loader2, Monitor, PcCase,
   Recycle, ScanLine, Smartphone, Tablet, Watch,
 } from "lucide-react"
-import { dashboardApi, deviceApi, notificationApi, rewardApi, transactionApi } from "@/lib/api"
-import { pendingRedemptionSchema, type PendingRedemption, type Device, type Reward, type Notification as NotificationType, type DashboardData } from "@/lib/types"
+import { authApi, dashboardApi, deviceApi, notificationApi, rewardApi, transactionApi } from "@/lib/api"
+import { pendingRedemptionSchema, type PendingRedemption, type Device, type Reward, type Fulfillment, type Notification as NotificationType, type DashboardData } from "@/lib/types"
 import { RegisterDevice } from "@/components/register-device"
 
 function restoreRedemption(storageKey: string): PendingRedemption | null {
@@ -73,28 +73,47 @@ const icons = { smartphone: Smartphone, laptop: Laptop, monitor: Monitor, tablet
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
 const formatDate = (value: string) => dates.format(new Date(value))
 
-type DeviceProps = { device: Device; onRecorded: (message: string) => void; canUseValueFlows?: boolean }
+type DeviceProps = { device: Device; onRecorded: (message: string) => void; canUseValueFlows?: boolean; canReportRecycling?: boolean }
 
-function RecyclingAction({ device, onRecorded, canUseValueFlows = true }: DeviceProps) {
+function RecyclingAction({ device, onRecorded, canUseValueFlows = true, canReportRecycling = true }: DeviceProps) {
   const [open, setOpen] = useState(false)
   const [recording, setRecording] = useState(false)
   const [error, setError] = useState("")
 
-  if (device.ecoCoins === null) {
-    return <p className="max-w-prose text-muted-foreground sm:pl-15">Recycling credit unavailable. Contact the evaluation team to review this device.</p>
+  if (!canReportRecycling) {
+    return <p className="max-w-prose text-muted-foreground sm:pl-15">Verify your email before recording value-bearing recycling points.</p>
   }
   if (!canUseValueFlows) {
-    return <p className="max-w-prose text-muted-foreground sm:pl-15">Verify your email before recording value-bearing recycling points.</p>
+    return (
+      <div className="device-recycling-action">
+        <p>Self-reported recycling · partner confirmation required for public value</p>
+        <AlertDialog open={open} onOpenChange={value => { if (!recording) { setOpen(value); setError("") } }}>
+          <AlertDialogTrigger asChild><Button variant="outline" className="h-11"><Recycle aria-hidden />Record self-report</Button></AlertDialogTrigger>
+          <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Record a self-report for {device.name}?</AlertDialogTitle><AlertDialogDescription>Your report will remain owner-reported and will not issue public-value points.</AlertDialogDescription></AlertDialogHeader>
+            {error && <p role="alert" className="text-destructive">{error}</p>}
+            <AlertDialogFooter><AlertDialogCancel disabled={recording}>Cancel</AlertDialogCancel><Button onClick={record} disabled={recording}>{recording ? "Recording…" : "Record self-report"}</Button></AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </div>
+    )
+  }
+  if (device.ecoCoins === null) {
+    return <p className="max-w-prose text-muted-foreground sm:pl-15">Recycling credit unavailable. Contact the evaluation team to review this device.</p>
   }
 
   async function record() {
     if (recording) return
     setRecording(true)
-    const response = await deviceApi.recycle(device._id)
+    const response = canUseValueFlows
+      ? await deviceApi.recycle(device._id)
+      : await deviceApi.reportRecycling(device._id, crypto.randomUUID())
     setRecording(false)
     if (response.success && response.data) {
       setOpen(false)
-      onRecorded(`Recycling recorded for ${device.name}. You earned ${response.data.coinsAwarded} Eco-Coins.`)
+      const coinsAwarded = 'coinsAwarded' in response.data ? response.data.coinsAwarded : null
+      onRecorded(coinsAwarded !== null
+        ? `Recycling recorded for ${device.name}. You earned ${coinsAwarded} Eco-Coins.`
+        : `Self-reported recycling recorded for ${device.name}. No public-value points were issued.`)
     } else if (response.status === 409) {
       setOpen(false)
       onRecorded(`Recycling was already recorded for ${device.name}.`)
@@ -105,7 +124,7 @@ function RecyclingAction({ device, onRecorded, canUseValueFlows = true }: Device
 
   return (
     <div className="device-recycling-action">
-      <p>Recycling credit · {device.ecoCoins} Eco-Coins</p>
+      <p>{canUseValueFlows ? `Recycling credit · ${device.ecoCoins} Eco-Coins` : 'Self-reported recycling · partner confirmation required for public value'}</p>
       <AlertDialog open={open} onOpenChange={value => { if (!recording) { setOpen(value); setError("") } }}>
         <AlertDialogTrigger asChild><Button variant="outline" className="h-11"><Recycle aria-hidden />Record recycling</Button></AlertDialogTrigger>
         <AlertDialogContent className="max-h-[90dvh] overflow-y-auto rounded-xl shadow-none [overflow-wrap:anywhere]">
@@ -124,7 +143,7 @@ function RecyclingAction({ device, onRecorded, canUseValueFlows = true }: Device
   )
 }
 
-function DeviceRow({ device, onRecorded, canUseValueFlows = true }: DeviceProps) {
+function DeviceRow({ device, onRecorded, canUseValueFlows = true, canReportRecycling = true }: DeviceProps) {
   const Icon = icons[device.type]
   const hasReportedMeasurements = Boolean(device.measurementsReportedAt)
     || new Date(device.lastCheck).getTime() - new Date(device.createdAt || device.lastCheck).getTime() > 1000
@@ -142,9 +161,39 @@ function DeviceRow({ device, onRecorded, canUseValueFlows = true }: DeviceProps)
         <div><dt>Life estimate</dt><dd>{device.eolPrediction}</dd></div>
       </dl>
       <div className="device-record-footer"><p>{hasReportedMeasurements ? `Device readings received · ${formatDate(device.measurementsReportedAt || device.lastCheck)}` : "No device readings received · initial health and performance are defaults"}</p><span>Remaining life is an estimate</span></div>
-      <RecyclingAction device={device} onRecorded={onRecorded} canUseValueFlows={canUseValueFlows} />
+      <RecyclingAction device={device} onRecorded={onRecorded} canUseValueFlows={canUseValueFlows} canReportRecycling={canReportRecycling} />
     </li>
   )
+}
+
+function FulfillmentHistoryAction({ transactionId, ownerId }: { transactionId: string; ownerId: string }) {
+  const [fulfillment, setFulfillment] = useState<Fulfillment | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+
+  async function load() {
+    setBusy(true)
+    setError("")
+    const response = await authApi.fulfillment(transactionId)
+    setBusy(false)
+    if (!response.success || !response.data) setError(response.error || "Fulfillment status could not be loaded.")
+    else setFulfillment(response.data)
+  }
+
+  async function dispute() {
+    if (!fulfillment) return
+    setBusy(true)
+    const response = await authApi.disputeFulfillment(fulfillment._id, ownerId, "I need the fulfiller to review this delivery.")
+    setBusy(false)
+    if (!response.success) setError(response.error || "Delivery dispute could not be opened.")
+    else setFulfillment({ ...fulfillment, status: "disputed" })
+  }
+
+  return <div className="mt-2 space-y-1 text-sm">
+    {!fulfillment ? <Button variant="link" className="h-9 px-0" disabled={busy} onClick={() => void load()}>{busy ? "Checking delivery…" : "Check delivery status"}</Button> : <p>Delivery: <strong className="capitalize">{fulfillment.status.replaceAll("_", " ")}</strong>{fulfillment.deliveryReference ? ` · ${fulfillment.deliveryReference}` : ""}</p>}
+    {fulfillment?.status === "fulfilled" && <Button variant="link" className="h-9 px-0" disabled={busy} onClick={() => void dispute()}>Report a delivery problem</Button>}
+    {error && <p role="alert" className="text-destructive">{error}</p>}
+  </div>
 }
 
 export default function EcoCoinDashboard() {
@@ -374,7 +423,7 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
         </div>
       </header>
       <main id="owner-main" className="owner-main" tabIndex={-1}>
-        {!user.canUseValueFlows && <section className="mb-6 rounded-xl border border-primary/30 bg-card p-5" role="status">
+        {!user.canUseValueFlows && !user.canReportRecycling && !user.canRedeemOffers && <section className="mb-6 rounded-xl border border-primary/30 bg-card p-5" role="status">
           <h2 className="font-semibold">Verify your email before using value flows</h2>
           <p className="mt-1 text-muted-foreground">Your account record is available, but device credits, recycling points and offer redemption stay disabled until email ownership is confirmed.</p>
           <Link className="account-text-link mt-3 inline-block" href={`/verify-email?email=${encodeURIComponent(user.email)}`}>Open email verification</Link>
@@ -403,7 +452,7 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
           <TabsContent value="devices">
             <div className="owner-section-heading">
         <div><p className="account-section-index">YOUR DEVICES / ACTIVE RECORDS</p><h2>Devices in your record</h2><p>Review reported values here. Add the one-use manufacturer code for a device you own.</p></div>
-              {user.canUseValueFlows
+              {user.canRegisterDevices
                 ? <RegisterDevice ownerId={ownerId} onSuccess={fetchDashboardData} />
                 : <p className="max-w-prose text-muted-foreground">Verify your email before adding a device for points.</p>}
             </div>
@@ -424,7 +473,7 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
             )}
             {devices.length ? (
               <>
-                 <ul className="device-record-list">{devices.map(device => <DeviceRow key={device._id} device={device} onRecorded={onRecorded} canUseValueFlows={user.canUseValueFlows} />)}</ul>
+                 <ul className="device-record-list">{devices.map(device => <DeviceRow key={device._id} device={device} onRecorded={onRecorded} canUseValueFlows={user.canUseValueFlows} canReportRecycling={user.canReportRecycling} />)}</ul>
               </>
             ) : (
               <div className="owner-empty">
@@ -461,6 +510,7 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
                             </dl>
                           </details>
                         )}
+                        {item.type === "redeem" && item.source === "funded_offer" && <FulfillmentHistoryAction transactionId={item._id} ownerId={user._id} />}
                       </div>
                       {item.status === "pending" || item.status === "failed" ? <span className="capitalize">{item.status}</span> :
                         <strong className={item.type === "redeem" || item.amount < 0 ? "" : "text-primary"}>{item.type === "redeem" || item.amount < 0 ? "−" : "+"}{Math.abs(item.amount)}</strong>}
@@ -495,7 +545,7 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
              <div className="history-layout offers-layout">
                <section>
                  <h3 className="owner-subhead">Evaluation offers</h3>
-                 <p className="mt-1 text-muted-foreground">{user.canUseValueFlows ? "Redeeming deducts points and creates a receipt. No goods, discounts or donations are delivered." : "Verify your email before points can be redeemed."}</p>
+                  <p className="mt-1 text-muted-foreground">{user.canRedeemOffers ? "Redeeming deducts points and opens a fulfillment record. A receipt does not prove delivery." : "Verify your email and wait for funded offers to become available before redeeming points."}</p>
                 {(intentError || redemptionError) && <p className="mt-4 text-destructive" role="alert">{intentError || redemptionError}</p>}
                 {rewardsError && <div className="mt-4" role="alert">{rewardsError}<Button variant="link" onClick={fetchRewards}>Retry catalog</Button></div>}
                 {pendingRedemption && !intentError && <div className="mt-5 space-y-3 rounded-xl bg-card p-4" role="status">
@@ -503,7 +553,7 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
                     <p>{pendingRedemption.expectedCost === undefined
                       ? "Check for a receipt from your earlier request. This check won’t spend points."
                       : `Your ${pendingRedemption.expectedCost} Eco-Coin request is pending. Retry to finish it or recover your receipt. You’ll only be charged once.`}</p>
-                     <Button className="h-11" onClick={() => handleRedeem()} disabled={!user.canUseValueFlows}>{pendingRedemption.expectedCost === undefined ? "Check for receipt" : "Retry pending redemption"}</Button>
+                     <Button className="h-11" onClick={() => handleRedeem()} disabled={!user.canRedeemOffers}>{pendingRedemption.expectedCost === undefined ? "Check for receipt" : "Retry pending redemption"}</Button>
                   </>}
                 </div>}
                 {!rewardsError && !rewards?.length && <p role="status" className="mt-6 text-muted-foreground">{rewards ? "No offers available." : "Loading offers…"}</p>}
@@ -512,7 +562,7 @@ function OwnerDashboard({ initial }: { initial: DashboardData }) {
                     <li key={reward._id}>
                       <h3>{reward.title}</h3>
                       <p>{reward.description}</p>
-                       <Button className="offer-redeem" aria-label={`Redeem ${reward.title} for ${reward.costInCoins} Eco-Coins`} onClick={() => handleRedeem(reward)} disabled={!user.canUseValueFlows || redeeming || !!pendingRedemption || !!intentError || user.totalEcoCoins < reward.costInCoins}>Redeem for {reward.costInCoins} Eco-Coins</Button>
+                       <Button className="offer-redeem" aria-label={`Redeem ${reward.title} for ${reward.costInCoins} Eco-Coins`} onClick={() => handleRedeem(reward)} disabled={!user.canRedeemOffers || redeeming || !!pendingRedemption || !!intentError || user.totalEcoCoins < reward.costInCoins}>Redeem for {reward.costInCoins} Eco-Coins</Button>
                     </li>
                   ))}
                 </ul>

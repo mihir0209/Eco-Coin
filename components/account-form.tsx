@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { authApi } from "@/lib/api"
+import { PRIVACY_POLICY_VERSION } from "@/lib/privacy-policy"
 import { ArrowRight, Coins, Recycle, Smartphone } from "lucide-react"
 
 export function AccountForm({ mode }: { mode: "login" | "register" }) {
@@ -33,7 +34,7 @@ export function AccountForm({ mode }: { mode: "login" | "register" }) {
     setBusy(true)
     setError("")
     const result = recovering ? await authApi.recover(email, String(fields.get("code")), password)
-      : registering ? await authApi.register(String(fields.get("name")), email, password, String(fields.get("invitationToken") || "") || undefined)
+      : registering ? await authApi.register(String(fields.get("name")), email, password, String(fields.get("invitationToken") || "") || undefined, fields.get("privacyAccepted") === "on" ? String(fields.get("privacyPolicyVersion") || "") || undefined : undefined)
       : await authApi.login(email, password)
     if (!result.success) {
       setError(recovering && result.uncertain
@@ -44,6 +45,9 @@ export function AccountForm({ mode }: { mode: "login" | "register" }) {
       setRecovering(false)
     } else if (registering && result.data && "registrationPending" in result.data) {
       router.replace(`/verify-email?email=${encodeURIComponent(email)}`)
+      return
+    } else if (result.data && "mfaRequired" in result.data && result.data.mfaRequired) {
+      router.replace("/operator/mfa")
       return
     } else if (result.data && "workspace" in result.data) {
       router.replace(result.data.workspace === "operator" ? "/operator" : "/account")
@@ -79,6 +83,7 @@ export function AccountForm({ mode }: { mode: "login" | "register" }) {
               <Label htmlFor="name">Full name</Label>
               <Input id="name" name="name" autoComplete="name" required maxLength={200} disabled={busy} />
             </div>}
+            {registering && <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="privacyAccepted" required disabled={busy} /><span>I accept the <Link className="account-text-link" href="/privacy">current privacy and retention policy</Link>.</span><input type="hidden" name="privacyPolicyVersion" value={PRIVACY_POLICY_VERSION} /></label>}
             {registering && <div className="space-y-2">
               <Label htmlFor="invitationToken">Invitation token <span className="text-muted-foreground">(invited pilot)</span></Label>
               <Input id="invitationToken" name="invitationToken" autoComplete="off" spellCheck={false} autoCapitalize="none" maxLength={120} disabled={busy} />

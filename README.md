@@ -2,6 +2,8 @@
 
 Eco-Coin is a private evaluation app for tracking devices, recording recycling and spending account points. It uses Next.js, server-side sessions and a MongoDB replica set.
 
+The repository also includes gated public-launch foundations for partner evidence, funded fulfillment, privacy export/deletion, and WebAuthn operator MFA. Those foundations remain disabled by default and do not constitute external partner, backup, physical-device or production acceptance evidence.
+
 | Tab | What you can do |
 | --- | --- |
 | **Devices** | Enter a manufacturer code or scan its QR, check reported values and confirm a recycling report for any active device you own. |

@@ -21,6 +21,8 @@ export interface IDevice extends Document {
   secretKey?: string;
   keyProtocolVersion?: number;
   credentialRotatedAt?: Date;
+  recyclingEvidenceId?: mongoose.Types.ObjectId | null;
+  publicValueEvidenceId?: mongoose.Types.ObjectId | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -101,6 +103,8 @@ const DeviceSchema = new Schema<IDevice>(
       type: Date,
       select: false,
     },
+    recyclingEvidenceId: { type: Schema.Types.ObjectId, ref: 'RecyclingEvidence', default: null, index: true },
+    publicValueEvidenceId: { type: Schema.Types.ObjectId, ref: 'RecyclingEvidence', default: null, index: true },
   },
   {
     timestamps: true,

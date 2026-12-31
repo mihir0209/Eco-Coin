@@ -15,10 +15,11 @@ export function apiError(error: unknown): NextResponse {
 }
 
 type RouteLabel =
-  | '/api/admin/invitations' | '/api/admin/overview' | '/api/admin/retired-resources' | '/api/admin/retirement'
-  | '/api/auth/account' | '/api/auth/login' | '/api/auth/logout'
-  | '/api/auth/recover' | '/api/auth/register' | '/api/auth/session' | '/api/auth/verify-email' | '/api/auth/verification-request' | '/api/dashboard'
-  | '/api/devices' | '/api/devices/credentials' | '/api/devices/recycle' | '/api/devices/register'
+  | '/api/admin/evidence' | '/api/admin/emergency-access' | '/api/admin/funding' | '/api/admin/fulfillment/dispute' | '/api/admin/fulfillment/refund' | '/api/admin/invitations' | '/api/admin/mfa-enrollment' | '/api/admin/overview' | '/api/admin/partners' | '/api/admin/privacy/delete' | '/api/admin/retired-resources' | '/api/admin/retirement'
+  | '/api/auth/account' | '/api/auth/evidence/dispute' | '/api/auth/fulfillment/dispute' | '/api/auth/login' | '/api/auth/logout' | '/api/auth/mfa/authenticate' | '/api/auth/mfa/authenticate-options' | '/api/auth/mfa/enrollment-request' | '/api/auth/mfa/register' | '/api/auth/mfa/register-options' | '/api/auth/privacy/delete' | '/api/auth/privacy/export'
+  | '/api/auth/fulfillment' | '/api/auth/recover' | '/api/auth/register' | '/api/auth/session' | '/api/auth/verify-email' | '/api/auth/verification-request' | '/api/dashboard'
+  | '/api/devices' | '/api/devices/credentials' | '/api/devices/recycle' | '/api/devices/register' | '/api/devices/report-recycling'
+  | '/api/partner/evidence' | '/api/partner/evidence/dispute' | '/api/partner/fulfillment'
   | '/api/notifications' | '/api/rewards' | '/api/rewards/redeem' | '/api/sync' | '/api/transactions' | '/api/users';
 const methods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 const outcomes: Record<number, string> = {

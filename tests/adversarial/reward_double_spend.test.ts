@@ -14,7 +14,15 @@ function createReward(costInCoins = 60) {
 
 describe('Atomic redemption and user-scoped retry receipts', () => {
   beforeAll(async () => { vi.stubEnv('ATTESTATION_SECRET', signingSecret); await initializeSettlementFixtures(); });
-  beforeEach(clearSettlementFixtures);
+  beforeEach(async () => {
+    vi.stubEnv('ECOCOIN_ACCESS_MODE', 'private_evaluation');
+    vi.stubEnv('ECOCOIN_PUBLIC_VALUE_ISSUANCE', 'disabled');
+    vi.stubEnv('ECOCOIN_FUNDED_FULFILLMENT', 'disabled');
+    vi.stubEnv('ECOCOIN_PUBLIC_LAUNCH_APPROVAL', '');
+    vi.stubEnv('ECOCOIN_PUBLIC_LAUNCH_EVIDENCE', '');
+    vi.stubEnv('ECOCOIN_TEST_LAUNCH_APPROVAL_PUBLIC_KEY', '');
+    await clearSettlementFixtures();
+  });
   afterAll(async () => { await clearSettlementFixtures(); await disconnectDB(); vi.unstubAllEnvs(); });
 
   it('allows only one concurrent redemption when the balance covers one reward', async () => {

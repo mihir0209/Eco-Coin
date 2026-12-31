@@ -18,11 +18,14 @@ import Reward from '@/models/Reward';
 import Device from '@/models/Device';
 import { POST as deviceSync } from '@/app/api/sync/route';
 import { createDevice, syncEnvelope, syncRequest } from '../device-settlement-fixtures';
+import { publicLaunchEnvironment } from '@/tests/public-launch-fixture';
 
 const mailCaptureFlag = process.env.ECOCOIN_TEST_EMAIL_DELIVERY;
 const accessModeFlag = process.env.ECOCOIN_ACCESS_MODE;
 const valueFlowsFlag = process.env.ECOCOIN_PUBLIC_VALUE_FLOWS;
 const invitationRegistrationFlag = process.env.ECOCOIN_INVITATION_REGISTRATION;
+const publicLaunchEnvironmentKeys = ['ECOCOIN_PUBLIC_LAUNCH_APPROVAL', 'ECOCOIN_PUBLIC_LAUNCH_EVIDENCE', 'ECOCOIN_TEST_LAUNCH_APPROVAL_PUBLIC_KEY', 'ECOCOIN_PILOT_FULFILLER_ID', 'ECOCOIN_PILOT_RECYCLER_ID'] as const;
+const publicLaunchEnvironmentOriginal = Object.fromEntries(publicLaunchEnvironmentKeys.map(key => [key, process.env[key]]));
 const emailCapture = globalThis as typeof globalThis & { __ecoCoinTestEmails?: Array<{ to: string; subject: string; text: string }> };
 
 describe('invitation, verification and account authorization foundation', () => {
@@ -44,6 +47,10 @@ describe('invitation, verification and account authorization foundation', () => 
     else process.env.ECOCOIN_PUBLIC_VALUE_FLOWS = valueFlowsFlag;
     if (invitationRegistrationFlag === undefined) delete process.env.ECOCOIN_INVITATION_REGISTRATION;
     else process.env.ECOCOIN_INVITATION_REGISTRATION = invitationRegistrationFlag;
+    for (const key of publicLaunchEnvironmentKeys) {
+      if (publicLaunchEnvironmentOriginal[key] === undefined) delete process.env[key];
+      else process.env[key] = publicLaunchEnvironmentOriginal[key];
+    }
     await disconnectDB();
   });
 
@@ -66,16 +73,17 @@ describe('invitation, verification and account authorization foundation', () => 
     });
     process.env.ECOCOIN_ACCESS_MODE = 'public_pilot';
     process.env.ECOCOIN_INVITATION_REGISTRATION = 'enabled';
+    Object.assign(process.env, publicLaunchEnvironment('aaaaaaaaaaaaaaaaaaaaaaaa'));
 
     const wrongEmail = await register(request('/api/auth/register', '', 'POST', {
-      name: 'Wrong email', email: 'other@example.test', password: dummyPassword, invitationToken,
+      name: 'Wrong email', email: 'other@example.test', password: dummyPassword, invitationToken, privacyPolicyVersion: '2026-12-30', privacyAccepted: true,
     }));
     expect(wrongEmail.status).toBe(400);
     expect(await User.countDocuments({ email: 'other@example.test' })).toBe(0);
     expect(await Invitation.findOne({ intendedEmail: 'invited-user@example.test' })).toMatchObject({ attemptCount: 1, consumedAt: null });
 
     const response = await register(request('/api/auth/register', '', 'POST', {
-      name: 'Invited user', email: 'invited-user@example.test', password: dummyPassword, invitationToken,
+      name: 'Invited user', email: 'invited-user@example.test', password: dummyPassword, invitationToken, privacyPolicyVersion: '2026-12-30', privacyAccepted: true,
     }));
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('no-store');
@@ -91,7 +99,7 @@ describe('invitation, verification and account authorization foundation', () => 
     expect(verification.tokenHash).not.toBe(token?.split('.')[1]);
     expect((await verifyEmail(request('/api/auth/verify-email', '', 'POST', { token }))).status).toBe(200);
     expect(await register(request('/api/auth/register', '', 'POST', {
-      name: 'Replay', email: 'invited-user@example.test', password: dummyPassword, invitationToken,
+      name: 'Replay', email: 'invited-user@example.test', password: dummyPassword, invitationToken, privacyPolicyVersion: '2026-12-30', privacyAccepted: true,
     })).then((result) => result.status)).toBe(400);
   });
 

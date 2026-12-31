@@ -58,7 +58,7 @@ async function main() {
     });
     await checkIndexes(db);
   } finally { await client.close(); }
-  console.log('Preflight passed. Verified HTTPS origin, signing key length and transaction read. Index scope is db:migrate only (redemption, history and expiry).');
+  console.log('Preflight passed. Verified HTTPS origin, signing key length, transaction read and all migration-owned indexes.');
 }
 
 main().catch(error => {

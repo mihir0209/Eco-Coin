@@ -174,6 +174,7 @@ async function enterAccount(page, origin, email, password, name) {
   await field(page, 'Email').fill(email);
   await field(page, 'Password').fill(password);
   if (name) await field(page, 'Confirm password').fill(password);
+  if (name) await page.getByRole('checkbox').check();
   await button(page, name ? 'Create account' : 'Sign in').click();
   await heading(page, 'Your record, thread by thread.');
   await tab(page, 'Devices').waitFor();
