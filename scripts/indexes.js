@@ -10,6 +10,7 @@ const migrationIndexes = {
     { key: { userId: 1, timestamp: -1, _id: -1 } },
     { key: { compensatesTransactionId: 1 }, unique: true, partialFilterExpression: { type: 'refund', compensatesTransactionId: { $type: 'objectId' } }, name: 'compensation_once' },
     { key: { compensatesTransactionId: 1 }, unique: true, partialFilterExpression: { type: 'adjustment', source: 'evidence_dispute', compensationKind: 'reversal', compensatesTransactionId: { $type: 'objectId' } }, name: 'evidence_dispute_reversal_once' },
+    { key: { compensatesTransactionId: 1 }, unique: true, partialFilterExpression: { type: 'adjustment', source: 'evidence_dispute', compensationKind: 'reinstatement', compensatesTransactionId: { $type: 'objectId' } }, name: 'evidence_dispute_offset_reinstatement_once' },
   ],
   authattempts: [{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }],
   recyclingevidences: [

@@ -85,6 +85,7 @@ TransactionSchema.index({ userId: 1, timestamp: -1, _id: -1 });
 TransactionSchema.index({ type: 1 });
 TransactionSchema.index({ compensatesTransactionId: 1 }, { unique: true, partialFilterExpression: { type: 'refund', compensatesTransactionId: { $type: 'objectId' } }, name: 'compensation_once' });
 TransactionSchema.index({ compensatesTransactionId: 1 }, { unique: true, partialFilterExpression: { type: 'adjustment', source: 'evidence_dispute', compensationKind: 'reversal', compensatesTransactionId: { $type: 'objectId' } }, name: 'evidence_dispute_reversal_once' });
+TransactionSchema.index({ compensatesTransactionId: 1 }, { unique: true, partialFilterExpression: { type: 'adjustment', source: 'evidence_dispute', compensationKind: 'reinstatement', compensatesTransactionId: { $type: 'objectId' } }, name: 'evidence_dispute_offset_reinstatement_once' });
 TransactionSchema.index(
   { userId: 1, idempotencyKey: 1 },
   {

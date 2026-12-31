@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { NextRequest } from 'next/server';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
+import mongoose from 'mongoose';
 import connectDB, { disconnectDB } from '@/lib/mongodb';
 import User from '@/models/User';
 import Device from '@/models/Device';
@@ -26,6 +28,17 @@ import { POST as mfaRegisterOptions } from '@/app/api/auth/mfa/register-options/
 import { publicLaunchEnvironment } from '@/tests/public-launch-fixture';
 import { openEvidenceDispute, resolveEvidenceDispute, EVIDENCE_POLICY_VERSION } from '@/lib/evidence';
 import { REQUIRED_PUBLIC_LAUNCH_GATES, signLaunchApproval, readLaunchApproval, type LaunchApprovalGate } from '@/scripts/launch-approval.js';
+
+const require = createRequire(import.meta.url);
+const { repairRejectedEvidenceOffsets } = require('../scripts/reinstate-evidence-offsets.js') as {
+  repairRejectedEvidenceOffsets: (client: mongoose.mongo.MongoClient, db: mongoose.mongo.Db, options?: { apply?: boolean }) => Promise<{
+    rejectedEvidenceScanned: number;
+    issuedEvidenceFound: number;
+    offsetTransactionsFound: number;
+    missingReinstatements: number;
+    reinstatementsCreated: number;
+  }>;
+};
 
 describe('public launch foundations', () => {
   const environmentKeys = ['ECOCOIN_ACCESS_MODE', 'ECOCOIN_PUBLIC_VALUE_ISSUANCE', 'ECOCOIN_FUNDED_FULFILLMENT', 'ECOCOIN_PUBLIC_LAUNCH_APPROVAL', 'ECOCOIN_PUBLIC_LAUNCH_EVIDENCE', 'ECOCOIN_TEST_LAUNCH_APPROVAL_PUBLIC_KEY', 'ECOCOIN_PILOT_RECYCLER_ID', 'ECOCOIN_PILOT_FULFILLER_ID', 'ECOCOIN_ORIGIN'] as const;
@@ -196,6 +209,47 @@ describe('public launch foundations', () => {
     await openEvidenceDispute({ evidenceId: String(second._id), actorType: 'owner', actorId: String(owner._id), reason: 'Second partner record is incorrect' });
     await resolveEvidenceDispute({ evidenceId: String(second._id), reviewerId: String(operator._id), status: 'rejected', reason: 'Second record rejected' });
     expect(await User.findById(owner._id).then(user => ({ debt: user?.publicPointsDebt, balance: user?.publicEcoCoins, frozen: user?.publicValueFrozen }))).toEqual({ debt: 100, balance: 0, frozen: true });
+    const secondIssuance = await Transaction.findOne({ evidenceId: second._id, source: 'partner_evidence', type: 'earn' });
+    const offset = await Transaction.findOne({ source: 'evidence_dispute', compensationKind: 'offset', compensatesTransactionId: secondIssuance?._id });
+    const reinstatement = await Transaction.findOne({ source: 'evidence_dispute', compensationKind: 'reinstatement', compensatesTransactionId: offset?._id });
+    expect(reinstatement).toMatchObject({ userId: owner._id, evidenceId: second._id, amount: 60, compensatesTransactionId: offset?._id });
+    const earnings = await Transaction.aggregate([
+      { $match: { userId: owner._id, $or: [{ source: 'partner_evidence', type: 'earn' }, { source: 'evidence_dispute', type: 'adjustment' }] } },
+      { $group: { _id: null, total: { $sum: '$amount' } } },
+    ]);
+    expect(earnings[0]?.total).toBe(0);
+  });
+
+  it('dry-runs and idempotently backfills reinstatements for already rejected offset evidence', async () => {
+    const owner = await User.create({ name: 'Historical reversal owner', email: 'historical-reversal-owner@example.test', password: 'securepassword123', accessState: 'verified', emailVerifiedAt: new Date(), roles: [], publicEcoCoins: 0, publicPointsDebt: 100, publicValueFrozen: true });
+    const partner = await Partner.create({ name: 'Historical recycler', status: 'approved', pointBudget: 100, pointsIssued: 60, credentialHash: hashCredential('partner-secret-1234567890'), approvedAt: new Date() });
+    const device = await Device.create({ userId: owner._id, name: 'Historical handoff', type: 'laptop', health: 80, eolPrediction: '12 months', ecoCoins: 0, status: 'warning', performanceScore: 80, isRecycled: true, recycledAt: new Date() });
+    const evidence = await RecyclingEvidence.create({ deviceId: device._id, ownerId: owner._id, source: 'partner', partnerId: partner._id, externalReference: 'historical-offset-001', status: 'rejected', policyVersion: EVIDENCE_POLICY_VERSION, pointBudget: 60 });
+    const [issued] = await Transaction.create([{ userId: owner._id, type: 'earn', amount: 60, description: 'Historical partner issuance', source: 'partner_evidence', evidenceId: evidence._id }]);
+    const [offset] = await Transaction.create([{ userId: owner._id, type: 'adjustment', amount: -60, description: 'Historical debt offset', source: 'evidence_dispute', evidenceId: evidence._id, compensatesTransactionId: issued._id, compensationKind: 'offset', status: 'settled' }]);
+    const [reversal] = await Transaction.create([{ userId: owner._id, type: 'adjustment', amount: -60, description: 'Historical dispute reversal', source: 'evidence_dispute', evidenceId: evidence._id, compensatesTransactionId: issued._id, compensationKind: 'reversal', status: 'settled' }]);
+
+    const client = mongoose.connection.getClient();
+    const database = mongoose.connection.db!;
+    await Transaction.updateOne({ _id: reversal._id }, { $set: { userId: new mongoose.Types.ObjectId() } });
+    await expect(repairRejectedEvidenceOffsets(client, database)).rejects.toThrow(/does not match its owner/);
+    await Transaction.updateOne({ _id: reversal._id }, { $set: { userId: owner._id } });
+    const dryRun = await repairRejectedEvidenceOffsets(client, database);
+    expect(dryRun).toMatchObject({ rejectedEvidenceScanned: 1, issuedEvidenceFound: 1, offsetTransactionsFound: 1, missingReinstatements: 1, reinstatementsCreated: 0 });
+    expect(await Transaction.exists({ compensationKind: 'reinstatement', compensatesTransactionId: offset._id })).toBeNull();
+
+    const applied = await repairRejectedEvidenceOffsets(client, database, { apply: true });
+    expect(applied).toMatchObject({ missingReinstatements: 1, reinstatementsCreated: 1 });
+    const repeated = await repairRejectedEvidenceOffsets(client, database, { apply: true });
+    expect(repeated).toMatchObject({ missingReinstatements: 0, reinstatementsCreated: 0 });
+    const reinstatement = await Transaction.findOne({ compensationKind: 'reinstatement', compensatesTransactionId: offset._id });
+    expect(reinstatement).toMatchObject({ userId: owner._id, evidenceId: evidence._id, amount: 60 });
+    const earnings = await Transaction.aggregate([
+      { $match: { userId: owner._id, $or: [{ source: 'partner_evidence', type: 'earn' }, { source: 'evidence_dispute', type: 'adjustment' }] } },
+      { $group: { _id: null, total: { $sum: '$amount' } } },
+    ]);
+    expect(earnings[0]?.total).toBe(0);
+    expect(await User.findById(owner._id).then(user => ({ debt: user?.publicPointsDebt, balance: user?.publicEcoCoins }))).toEqual({ debt: 100, balance: 0 });
   });
 
   it('exports owner-scoped data and anonymizes identity while retaining records', async () => {

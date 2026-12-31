@@ -112,12 +112,16 @@ export async function resolveEvidenceDispute(input: { evidenceId: string; review
       const issued = await Transaction.findOne({ evidenceId: evidence._id, source: 'partner_evidence', type: 'earn' }).session(session);
       let debt = 0;
       if (issued) {
+        const offsets = await Transaction.find({ type: 'adjustment', source: 'evidence_dispute', compensatesTransactionId: issued._id, compensationKind: 'offset' }).session(session);
+        const owner = await User.findById(evidence.ownerId).session(session);
+        if (!owner) throw new ApiError(404, 'Evidence owner not found');
         const reversal = await Transaction.findOne({ type: 'adjustment', source: 'evidence_dispute', evidenceId: evidence._id, compensatesTransactionId: issued._id, compensationKind: 'reversal' }).session(session);
         if (!reversal) {
-          const offsets = await Transaction.find({ type: 'adjustment', source: 'evidence_dispute', compensatesTransactionId: issued._id, compensationKind: 'offset' }).session(session);
-          const offsetTotal = offsets.reduce((sum, adjustment) => sum + Math.abs(adjustment.amount), 0);
-          const owner = await User.findById(evidence.ownerId).session(session);
-          if (!owner) throw new ApiError(404, 'Evidence owner not found');
+          const offsetTotal = offsets.reduce((sum, adjustment) => {
+            if (!Number.isSafeInteger(adjustment.amount) || adjustment.amount >= 0) throw new ApiError(409, 'A debt offset is invalid');
+            return sum + Math.abs(adjustment.amount);
+          }, 0);
+          if (!Number.isSafeInteger(issued.amount) || issued.amount <= 0 || offsetTotal > issued.amount) throw new ApiError(409, 'Debt offsets exceed the disputed issuance');
           const spendableReversal = Math.min(owner.publicEcoCoins ?? 0, issued.amount - offsetTotal);
           debt = issued.amount - spendableReversal;
           await User.updateOne({ _id: owner._id }, {
@@ -129,6 +133,21 @@ export async function resolveEvidenceDispute(input: { evidenceId: string; review
             description: 'Partner evidence dispute reversal', source: 'evidence_dispute', evidenceId: evidence._id,
             compensatesTransactionId: issued._id, compensationKind: 'reversal', compensationReason: input.reason.trim().slice(0, 980), status: 'settled',
           }], { session });
+        }
+        for (const offset of offsets) {
+          const reinstatement = await Transaction.findOne({
+            type: 'adjustment', source: 'evidence_dispute', compensationKind: 'reinstatement', compensatesTransactionId: offset._id,
+          }).session(session);
+          if (reinstatement && (String(reinstatement.userId) !== String(owner._id) || String(reinstatement.evidenceId) !== String(evidence._id) || reinstatement.amount !== Math.abs(offset.amount))) {
+            throw new ApiError(409, 'A debt-offset reinstatement does not match its original adjustment');
+          }
+          if (!reinstatement) {
+            await Transaction.create([{
+              userId: owner._id, type: 'adjustment', amount: Math.abs(offset.amount),
+              description: 'Partner evidence debt offset reinstatement', source: 'evidence_dispute', evidenceId: evidence._id,
+              compensatesTransactionId: offset._id, compensationKind: 'reinstatement', compensationReason: input.reason.trim().slice(0, 980), status: 'settled',
+            }], { session });
+          }
         }
         const unlinked = await Device.updateOne({ _id: evidence.deviceId, userId: evidence.ownerId, publicValueEvidenceId: evidence._id }, { $set: { publicValueEvidenceId: null } }, { session });
         if (unlinked.modifiedCount !== 1) throw new ApiError(409, 'Public evidence link changed during dispute resolution');

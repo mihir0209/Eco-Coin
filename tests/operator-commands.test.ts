@@ -20,6 +20,7 @@ function cli(file: string, args: string[] = [], database = uri) {
 describe('Explicit operator commands against disposable records', () => {
   it.each([
     { file: 'scripts/migrate-indexes.js', args: [] },
+    { file: 'scripts/reinstate-evidence-offsets.js', args: ['--apply'] },
     { file: 'scripts/provision-admin.js', args: ['nobody@example.test'] },
   ])('$file rejects absent or unnamed databases before selecting a default', async ({ file, args }) => {
     const host = uri.slice(0, uri.lastIndexOf('/'));

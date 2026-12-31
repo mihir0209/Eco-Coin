@@ -27,6 +27,7 @@
     "db:reconcile": "node scripts/reconcile.js",
     "ops:preflight": "node scripts/preflight.js",
     "ops:ingress": "node scripts/check-ingress.js",
+    "ops:reinstate-evidence-offsets": "node scripts/reinstate-evidence-offsets.js",
     "ops:launch-gate": "node scripts/launch-gate.js",
     "ops:sign-launch-approval": "node scripts/launch-approval.js",
     "smoke:production": "node scripts/smoke-production.js",
